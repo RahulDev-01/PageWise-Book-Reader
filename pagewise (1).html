@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pagewise Reader</title>
+<meta name="claude:search" content="A PDF book reader: add PDF files to a library in the left sidebar and read them as an open two-page book with page-turn animation. Books and reading position are kept in your own browser. Also a flipbook or e-book viewer.">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--desk:#1d1a17;--desk2:#2a241e;--side:#14120f;--line:#37302a;--text:#efe7da;--muted:#a3978a;--accent:#d9a441;--paper:#fffdf8}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:var(--desk);color:var(--text);font:14px/1.45 Inter,system-ui,sans-serif}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:0}
+button:focus-visible,input:focus-visible,.bk:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button:disabled{opacity:.25;cursor:default}
+[hidden]{display:none!important}
+#app{display:flex;height:100%;height:100dvh}
+
+aside{width:272px;flex:none;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;transition:margin .3s,transform .3s;z-index:30}
+#app.closed aside{margin-left:-272px;visibility:hidden}
+aside h1{font:600 21px Fraunces,Georgia,serif;padding:18px 18px 12px;letter-spacing:.01em}
+#add{margin:0 14px 10px;padding:11px;border-radius:8px;background:var(--accent);color:#231a08;font-weight:600}
+#note{margin:0 16px 8px;font-size:12px;color:var(--muted)}
+#list{list-style:none;overflow:auto;flex:1;padding:4px 8px 16px}
+.row{display:flex;align-items:center;border-radius:8px}
+.row:hover,.row.on{background:var(--desk2)}
+.row.on{box-shadow:inset 3px 0 0 var(--accent)}
+.bk{flex:1;min-width:0;display:flex;gap:11px;text-align:left;padding:9px 6px 9px 10px;border-radius:8px}
+.bk img{width:40px;height:54px;object-fit:cover;background:#fff;border-radius:2px;flex:none}
+.bk span{min-width:0;display:block}
+.bk b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:500;font-size:13px;overflow-wrap:anywhere}
+.bk small{color:var(--muted);font-size:11.5px}
+.del{flex:none;padding:6px 9px;color:var(--muted);border-radius:6px;font-size:12px}
+.del:hover,.del.sure{color:#ff9d8a}
+
+main{flex:1;min-width:0;display:flex;flex-direction:column;background:radial-gradient(ellipse at 50% 42%,#3a3129 0%,var(--desk) 70%)}
+header,footer{display:flex;align-items:center;gap:10px;padding:0 14px;height:52px;flex:none}
+.ic{height:34px;min-width:34px;padding:0 9px;border-radius:7px;border:1px solid var(--line);font-size:13px;white-space:nowrap}
+.ic:hover:not(:disabled){background:var(--desk2)}
+#title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:500 16px Fraunces,Georgia,serif}
+
+#stage{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#book{position:relative;perspective:2600px;transition:transform .7s ease;touch-action:none;user-select:none;cursor:pointer}
+.slot{position:absolute;top:0;height:100%;background:var(--paper);overflow:hidden}
+.slot canvas,.face canvas{display:block;width:100%;height:100%}
+.slot.l{border-radius:4px 0 0 4px}
+.slot.r{border-radius:0 4px 4px 0}
+.slot.empty{visibility:hidden}
+.slot::after{content:"";position:absolute;inset:0;pointer-events:none}
+.spread .slot.l::after{background:linear-gradient(270deg,rgba(0,0,0,.26),rgba(0,0,0,.07) 3%,transparent 11%)}
+.spread .slot.r::after,.single .slot.r::after{background:linear-gradient(90deg,rgba(0,0,0,.26),rgba(0,0,0,.07) 3%,transparent 11%)}
+#cast{position:absolute;top:0;height:100%;pointer-events:none;opacity:0;z-index:2}
+
+.leaf{position:absolute;top:0;height:100%;transform-style:preserve-3d;pointer-events:none;z-index:5}
+.strip{position:absolute;top:0;height:100%;transform-style:preserve-3d}
+.face{position:absolute;top:0;left:0;height:100%;overflow:hidden;background:var(--paper);backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.face canvas{position:absolute;top:0;max-width:none}
+.face i{position:absolute;inset:0;background:#000;opacity:0}
+.face.b{transform:rotateY(180deg)}
+
+.arrow{position:absolute;top:50%;margin-top:-23px;width:46px;height:46px;border-radius:50%;background:rgba(20,18,15,.72);border:1px solid var(--line);z-index:10;display:grid;place-items:center}
+.arrow:hover:not(:disabled){background:var(--accent);color:#231a08}
+#prev{left:12px}#next{right:12px}
+.arrow svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+
+#empty{text-align:center;max-width:360px;padding:30px}
+#empty h2{font:600 26px Fraunces,Georgia,serif;margin-bottom:8px}
+#empty p{color:var(--muted);margin-bottom:18px}
+#empty button{padding:11px 20px;border-radius:8px;background:var(--accent);color:#231a08;font-weight:600}
+#msg{position:absolute;left:50%;top:10px;transform:translateX(-50%);background:#000c;padding:8px 14px;border-radius:8px;z-index:20;max-width:90%;text-align:center}
+#drop{position:fixed;inset:10px;border:2px dashed var(--accent);border-radius:14px;background:#000a;display:grid;place-items:center;font-size:18px;z-index:50;pointer-events:none}
+
+footer input[type=range]{flex:1;min-width:0;accent-color:var(--accent)}
+#num{width:62px;height:32px;background:var(--side);border:1px solid var(--line);border-radius:6px;color:var(--text);text-align:center;font:inherit}
+#of{color:var(--muted);white-space:nowrap}
+#shade{display:none}
+@media(max-width:760px){
+  aside{position:fixed;top:0;bottom:0;left:0}
+  #app.closed aside{margin-left:0;transform:translateX(-100%)}
+  #app:not(.closed) #shade{display:block;position:fixed;inset:0;background:#0008;z-index:25}
+  .arrow{width:36px;height:36px;margin-top:-18px}
+  #prev{left:4px}#next{right:4px}
+  header,footer{gap:6px;padding:0 8px}
+}
+/* reading view: the book gets the whole screen, controls slide in from the edges */
+main{position:relative}
+#corner{position:absolute;left:10px;top:10px;z-index:15;opacity:.45;display:none}
+#corner:hover,#corner:focus-visible{opacity:1}
+@media(hover:hover) and (min-width:761px){
+  .reading header,.reading footer{position:absolute;left:0;right:0;z-index:20;background:rgba(20,18,15,.94);transition:transform .25s,visibility .25s;visibility:hidden}
+  .reading header{top:0;transform:translateY(-100%)}
+  .reading footer{bottom:0;transform:translateY(100%)}
+  .reading header.peek,.reading header:focus-within,.reading footer.peek,.reading footer:focus-within{transform:none;visibility:visible}
+  .reading #corner{display:block}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+  <aside aria-label="Library">
+    <h1>Pagewise</h1>
+    <button id="add">+ Add PDF</button>
+    <input type="file" id="file" accept="application/pdf,.pdf" multiple hidden>
+    <div id="note">Books are saved in this browser only.</div>
+    <ul id="list"></ul>
+  </aside>
+  <div id="shade"></div>
+  <main>
+    <header>
+      <button class="ic" id="menu" aria-label="Show or hide library">&#9776;</button>
+      <div id="title"></div>
+      <button class="ic" id="banner" title="Show or hide the banner printed at the bottom of pages" hidden></button>
+      <button class="ic" id="theme" title="Change paper colour">White</button>
+      <button class="ic" id="full" title="Full screen (F)">&#x26F6;</button>
+    </header>
+    <button class="ic" id="corner" aria-label="Show or hide library">&#9776;</button>
+    <div id="stage">
+      <div id="empty">
+        <h2>Your shelf is empty</h2>
+        <p>Add a PDF, or drop one anywhere on this page, and it opens as a book.</p>
+        <button id="add2">Choose a PDF</button>
+      </div>
+      <div id="book" hidden>
+        <div class="slot l" id="L"></div>
+        <div class="slot r" id="R"></div>
+        <div id="cast"></div>
+      </div>
+      <button class="arrow" id="prev" aria-label="Previous page" disabled><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <button class="arrow" id="next" aria-label="Next page" disabled><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+      <div id="msg" role="status" hidden></div>
+    </div>
+    <footer>
+      <input type="range" id="slider" min="1" max="1" value="1" aria-label="Page" disabled>
+      <input id="num" inputmode="numeric" aria-label="Go to page" disabled>
+      <span id="of">/ 0</span>
+    </footer>
+  </main>
+</div>
+<div id="drop" hidden>Drop your PDF to add it</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const app=$('app'), stage=$('stage'), book=$('book'), L=$('L'), R=$('R'), cast=$('cast');
+if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+/* ---------- storage: IndexedDB, with an in-memory fallback ---------- */
+const mem={books:new Map(),files:new Map()};
+let db=null;
+function openDB(){
+  return new Promise(res=>{
+    try{
+      const q=indexedDB.open('pagewise',1);
+      q.onupgradeneeded=()=>{q.result.createObjectStore('books',{keyPath:'id'});q.result.createObjectStore('files',{keyPath:'id'});};
+      q.onsuccess=()=>res(q.result); q.onerror=q.onblocked=()=>res(null);
+    }catch{res(null)}
+  });
+}
+function tx(store,mode,fn){
+  return new Promise((res,rej)=>{
+    const t=db.transaction(store,mode), r=fn(t.objectStore(store));
+    t.oncomplete=()=>res(r&&r.result); t.onerror=t.onabort=()=>rej(t.error);
+  });
+}
+const getAll=()=>db?tx('books','readonly',s=>s.getAll()):Promise.resolve([...mem.books.values()]);
+const getFile=id=>db?tx('files','readonly',s=>s.get(id)):Promise.resolve(mem.files.get(id));
+const putMeta=b=>db?tx('books','readwrite',s=>s.put(b)):Promise.resolve(mem.books.set(b.id,b));
+const putFile=f=>db?tx('files','readwrite',s=>s.put(f)):Promise.resolve(mem.files.set(f.id,f));
+async function removeBook(id){
+  if(db){await tx('books','readwrite',s=>s.delete(id));await tx('files','readwrite',s=>s.delete(id));}
+  else{mem.books.delete(id);mem.files.delete(id);}
+}
+const pref=(k,v)=>{try{if(v===undefined)return localStorage.getItem('pagewise.'+k);localStorage.setItem('pagewise.'+k,v)}catch{return null}};
+
+/* ---------- state ---------- */
+let books=[], cur=null, doc=null, page=1, ratio=.707;
+let W=0,H=0,single=false;
+let cache=new Map(), busy=false, queued=0, openToken=0;
+let ad=null, adCuts=new Map(), pageSize=null;   /* ad: the promo banner found at the bottom of this book's pages */
+let hideAd=pref('banner')!=='shown';
+const THEMES=['White','Sepia','Night'];
+let theme=Math.max(0,THEMES.indexOf(pref('theme')));
+const PAPER=['#fffdf8','#f4e8cc','#1b1a18'];
+
+let msgTimer;
+function say(t,ms=3500){const m=$('msg');m.textContent=t;m.hidden=!t;clearTimeout(msgTimer);if(t&&ms)msgTimer=setTimeout(()=>m.hidden=true,ms);}
+
+/* ---------- library ---------- */
+function renderList(){
+  const ul=$('list');ul.textContent='';
+  books.sort((a,b)=>b.added-a.added);
+  for(const b of books){
+    const li=document.createElement('li');li.className='row'+(cur&&cur.id===b.id?' on':'');
+    const open=document.createElement('button');open.className='bk';
+    const img=new Image();img.alt='';if(b.thumb)img.src=b.thumb;
+    const box=document.createElement('span'),name=document.createElement('b'),sub=document.createElement('small');
+    name.textContent=b.title;
+    sub.textContent=`Page ${b.last} of ${b.pages} · ${(b.size/1048576).toFixed(1)} MB`;
+    box.append(name,sub);open.append(img,box);
+    open.onclick=()=>{openBook(b);if(innerWidth<=760)setSide(false);};
+    const del=document.createElement('button');del.className='del';del.textContent='✕';del.setAttribute('aria-label','Remove '+b.title);
+    del.onclick=async()=>{
+      if(!del.classList.contains('sure')){del.classList.add('sure');del.textContent='Remove?';setTimeout(()=>{del.classList.remove('sure');del.textContent='✕'},3000);return;}
+      await removeBook(b.id);books=books.filter(x=>x!==b);
+      if(cur&&cur.id===b.id)closeBook();
+      renderList();
+    };
+    li.append(open,del);ul.append(li);
+  }
+}
+
+async function addFiles(files){
+  const pdfs=[...files].filter(f=>f.type==='application/pdf'||/\.pdf$/i.test(f.name));
+  if(!pdfs.length){say('Only PDF files can be added.');return;}
+  if(!window.pdfjsLib){say('The PDF engine did not load. Check your internet connection and reload.',0);return;}
+  let first=null;
+  for(const f of pdfs){
+    const dup=books.find(b=>b.name===f.name&&b.size===f.size);
+    if(dup){first=first||dup;continue;}
+    say('Adding '+f.name+'…',0);
+    let d;
+    try{
+      const data=await f.arrayBuffer();
+      d=await pdfjsLib.getDocument({data:data.slice(0)}).promise;
+      const p=await d.getPage(1), v=p.getViewport({scale:1}), c=document.createElement('canvas');
+      const vp=p.getViewport({scale:100/v.width});c.width=vp.width;c.height=vp.height;
+      await p.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
+      const b={id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),name:f.name,title:f.name.replace(/\.pdf$/i,'').replace(/[_]+/g,' '),size:f.size,pages:d.numPages,last:1,added:Date.now(),thumb:c.toDataURL('image/jpeg',.8)};
+      await putFile({id:b.id,data});await putMeta(b);
+      books.push(b);first=first||b;say('');
+    }catch(e){
+      say(e&&e.name==='PasswordException'?f.name+' is password protected, so it cannot be opened.':e&&e.name==='QuotaExceededError'?'Browser storage is full. Remove a book and try again.':'Could not read '+f.name+'. The file may be damaged.',6000);
+    }finally{d&&d.destroy();}
+  }
+  renderList();
+  if(first)openBook(first);
+  try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch{}
+}
+
+function closeBook(){
+  openToken++;doc&&doc.destroy();doc=null;cur=null;cache.clear();endFlip();
+  book.hidden=true;$('empty').hidden=false;$('title').textContent='';ad=null;paintBanner();app.classList.remove('reading');setSide(true);sync();
+}
+
+async function openBook(b){
+  const token=++openToken;
+  endFlip();say('Opening…',0);
+  try{
+    const f=await getFile(b.id);
+    const d=await pdfjsLib.getDocument({data:f.data.slice(0)}).promise;
+    const p=await d.getPage(1), v=p.getViewport({scale:1});
+    if(token!==openToken){d.destroy();return;}
+    const found=await findBanner(d).catch(()=>null);
+    if(token!==openToken){d.destroy();return;}
+    doc&&doc.destroy();doc=d;cur=b;pageSize={width:v.width,height:v.height};ad=found;adCuts=new Map();setRatio();paintBanner();
+    page=Math.min(Math.max(1,b.last||1),d.numPages);cache.clear();
+    $('title').textContent=b.title;$('empty').hidden=true;book.hidden=false;
+    pref('open',b.id);say('');setSide(false);app.classList.add('reading');peek(true,true);setTimeout(()=>peek(false,false),2500);
+    layout();renderList();
+  }catch{if(token===openToken)say('Could not open this book. Remove it and add the PDF again.',6000);}
+}
+
+/* ---------- promo banners: a tinted, full-width strip that repeats at the foot of pages ---------- */
+async function footer(d,n){
+  const p=await d.getPage(n), v=p.getViewport({scale:1}), vp=p.getViewport({scale:600/v.width});
+  const big=document.createElement('canvas');big.width=600;big.height=Math.round(vp.height);
+  await p.render({canvasContext:big.getContext('2d'),viewport:vp}).promise;
+  const w=120,h=Math.round(big.height/5), c=document.createElement('canvas');c.width=w;c.height=h;
+  const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(big,0,0,w,h);
+  const px=g.getImageData(0,0,w,h).data;
+  const tinted=y=>{let k=0;for(let x=0;x<w;x++){const i=(y*w+x)*4;if(Math.min(px[i],px[i+1],px[i+2])<248)k++;}return k>w*.8;};
+  let y=h-1;while(y>h*.985&&!tinted(y))y--;
+  let top=y;while(top>=0&&tinted(top))top--;
+  const rows=y>top?h-1-top:0;
+  return {frac:rows/h,rows,h,px:px.slice((h-rows)*w*4)};
+}
+function sameBanner(a,b){
+  if(!a.rows||a.h!==b.h||Math.abs(a.rows-b.rows)>2)return false;
+  const len=Math.min(a.px.length,b.px.length);let sum=0;
+  for(let i=1;i<=len;i++)sum+=Math.abs(a.px[a.px.length-i]-b.px[b.px.length-i]);
+  return sum/len<14;
+}
+/* a banner is only believed if at least three sampled pages carry the same one */
+async function findBanner(d){
+  const n=d.numPages, picks=[...new Set([2,3,4,5,Math.floor(n/2),Math.floor(n/2)+1,n-1])].filter(x=>x>=1&&x<=n);
+  const found=[];
+  for(const i of picks){const f=await footer(d,i);if(f.frac>=.03&&f.frac<=.16)found.push(f);}
+  return found.find(a=>found.filter(b=>sameBanner(a,b)).length>=3)||null;
+}
+/* how much to trim from one page: nothing unless this very page has the banner */
+function cutFor(d,n){
+  if(!ad||!hideAd)return Promise.resolve(0);
+  const map=adCuts, ref=ad;
+  if(!map.has(n))map.set(n,footer(d,n).then(f=>sameBanner(ref,f)?f.frac:0).catch(()=>0));
+  return map.get(n);
+}
+function setRatio(){ratio=pageSize.width/(pageSize.height*(1-(ad&&hideAd?ad.frac:0)));}
+function paintBanner(){const b=$('banner');b.hidden=!ad;b.textContent=hideAd?'Banner hidden':'Banner shown';}
+
+/* ---------- page rendering: every page is scaled to fit inside the paper ---------- */
+const dpr=()=>Math.min(devicePixelRatio||1,2.5);
+function getPage(n){
+  if(!n)return Promise.resolve(null);
+  let hit=cache.get(n);
+  if(hit){cache.delete(n);cache.set(n,hit);return hit;}
+  const d=doc,w=Math.round(W*dpr()),h=Math.round(H*dpr()),t=theme;
+  hit=(async()=>{
+    const p=await d.getPage(n), v=p.getViewport({scale:1});
+    const cut=await cutFor(d,n), shown=v.height*(1-cut);
+    const s=Math.min(w/v.width,h/shown), vp=p.getViewport({scale:s});
+    const tmp=document.createElement('canvas');tmp.width=Math.floor(vp.width);tmp.height=Math.floor(shown*s);
+    await p.render({canvasContext:tmp.getContext('2d'),viewport:vp}).promise;
+    if(t){
+      const g=tmp.getContext('2d');
+      g.globalCompositeOperation=t===1?'multiply':'difference';
+      g.fillStyle=t===1?PAPER[1]:'#e4e5e7';g.fillRect(0,0,tmp.width,tmp.height); /* night: white turns into the night paper colour */
+    }
+    const c=document.createElement('canvas');c.width=w;c.height=h;
+    const g=c.getContext('2d');g.fillStyle=PAPER[t];g.fillRect(0,0,w,h);
+    g.drawImage(tmp,Math.round((w-tmp.width)/2),Math.round((h-tmp.height)/2));
+    return c;
+  })();
+  cache.set(n,hit);
+  hit.catch(()=>cache.delete(n));
+  while(cache.size>12)cache.delete(cache.keys().next().value);
+  return hit;
+}
+
+/* ---------- layout ---------- */
+/* A view is [leftPage, rightPage]. The cover sits alone on the right, like a real book. */
+function view(p){
+  if(single)return [null,p];
+  const k=Math.floor(p/2);
+  return k===0?[null,1]:[2*k,2*k+1<=doc.numPages?2*k+1:null];
+}
+function target(dir){
+  if(!doc)return null;
+  if(single){const p=page+dir;return p>=1&&p<=doc.numPages?p:null;}
+  const k=Math.floor(page/2)+dir;
+  if(k<0||k>Math.floor(doc.numPages/2))return null;
+  return Math.max(1,2*k);
+}
+function layout(){
+  if(!doc)return;
+  endFlip();
+  const narrow=innerWidth<=760;
+  const aw=stage.clientWidth-(narrow?88:140), ah=stage.clientHeight-10;
+  const h2=Math.min(ah,aw/(2*ratio)), h1=Math.min(ah,aw/ratio);
+  single=stage.clientWidth<620||h2<h1*.72;
+  H=Math.floor(single?h1:h2);W=Math.floor(H*ratio);
+  book.style.width=(single?W:2*W)+'px';book.style.height=H+'px';
+  book.className=single?'single':'spread';
+  L.hidden=single;L.style.cssText=`left:0;width:${W}px`;
+  R.style.cssText=`left:${single?0:W}px;width:${W}px`;
+  cache.clear();show();
+}
+function put(slot,c){
+  slot.classList.toggle('empty',!c);
+  slot.textContent='';
+  if(!c)return;
+  const copy=document.createElement('canvas');copy.width=c.width;copy.height=c.height;
+  copy.getContext('2d').drawImage(c,0,0);slot.append(copy);
+}
+function shift(v){book.style.transform=single?'none':`translateX(${!v[0]?-W/2:!v[1]?W/2:0}px)`;}
+/* stacked page edges that grow and shrink as you read */
+function edges(){
+  const done=(page-1)/Math.max(1,doc.numPages-1);
+  const stack=(dir,n)=>Array.from({length:n},(_,i)=>`${dir*(i+1)*2}px ${i+1}px 0 -0.5px ${i%2?'#b9ad99':'#e9e0cf'}`);
+  const sh='0 18px 45px rgba(0,0,0,.55)';
+  L.style.boxShadow=[...stack(-1,1+Math.round(done*4)),sh].join();
+  R.style.boxShadow=[...stack(1,1+Math.round((1-done)*4)),sh].join();
+}
+async function show(){
+  const token=openToken,p=page,v=view(p);
+  shift(v);edges();sync();
+  try{
+    const [a,b]=await Promise.all(v.map(getPage));
+    if(token!==openToken||p!==page||busy)return;
+    put(L,a);put(R,b);preload();
+  }catch{if(token===openToken)say('This page could not be displayed.');}
+}
+function preload(){
+  for(const d of [1,-1]){const t=target(d);if(t)view(t).forEach(n=>n&&getPage(n).catch(()=>{}));}
+}
+function sync(){
+  const n=doc?doc.numPages:0;
+  $('prev').disabled=target(-1)===null;$('next').disabled=target(1)===null;
+  const s=$('slider'),i=$('num');s.disabled=i.disabled=!doc;
+  s.max=n||1;s.value=page;i.value=doc?page:'';$('of').textContent='/ '+n;
+}
+function remember(){
+  if(!cur||cur.last===page)return;
+  cur.last=page;putMeta(cur).catch(()=>{});renderList();
+}
+function goTo(p){
+  if(!doc)return;
+  endFlip();page=Math.min(Math.max(1,Math.round(p)||1),doc.numPages);show();remember();
+}
+
+/* ---------- the page turn: a leaf made of thin strips that bends as it rotates ---------- */
+const N=16;
+let flip=null;
+function face(src,i,cls,fromRight,sw){
+  const f=document.createElement('div');f.className='face '+cls;f.style.width=(sw+1)+'px';
+  if(src){
+    const c=document.createElement('canvas'),x=i*src.width/N,cw=src.width/N*(sw+1)/sw;
+    const sx=fromRight?src.width-x-cw:x;
+    c.width=Math.ceil(cw);c.height=src.height;
+    c.getContext('2d').drawImage(src,sx,0,cw,src.height,0,0,c.width,c.height);
+    c.style.cssText=`left:0;width:${sw+1}px`;f.append(c);
+  }
+  const shade=document.createElement('i');f.append(shade);
+  return [f,shade];
+}
+/* dir 1: leaf hinged on its left edge; dir -1: hinged on its right edge */
+function buildLeaf(front,back,dir,left){
+  const sw=W/N, leaf=document.createElement('div');leaf.className='leaf';
+  leaf.style.cssText=`left:${left}px;width:${W}px`;
+  const strips=[];let parent=leaf;
+  for(let i=0;i<N;i++){
+    const s=document.createElement('div');s.className='strip';s.style.width=sw+'px';
+    s.style.left=i===0?(dir>0?0:W-sw)+'px':(dir>0?sw:-sw)+'px';
+    s.style.transformOrigin=(dir>0?'left':'right')+' center';
+    const [f,fs]=face(front,i,'f',dir<0,sw), [b,bs]=face(back,i,'b',dir>0,sw);
+    if(dir<0){f.style.left=b.style.left='-1px';}
+    s.append(f,b);parent.append(s);parent=s;strips.push({s,fs,bs});
+  }
+  return {leaf,strips};
+}
+function pose(t){
+  const {strips,dir}=flip;
+  const base=180*t, bend=38*Math.sin(Math.PI*t), step=bend/(N-1);
+  strips.forEach((o,i)=>{
+    o.s.style.transform=i===0?`translateZ(1px) rotateY(${-dir*base}deg)`:`rotateY(${dir*step}deg)`;
+    const a=(base-step*i)*Math.PI/180, dim=Math.sin(Math.max(0,Math.min(Math.PI,a)));
+    o.fs.style.opacity=(dim*.28).toFixed(3);o.bs.style.opacity=(dim*.22).toFixed(3);
+  });
+  if(single)flip.leaf.style.opacity='';
+  /* shadow that the lifted page throws on the page below */
+  const c=Math.cos(Math.PI*t), over=c>0, side=over?dir:-dir;
+  const width=W*Math.min(1,Math.abs(c)+.18);
+  if(single&&side<0){cast.style.opacity=0;return;}
+  const spine=single?0:W;
+  cast.style.left=(side>0?spine:spine-width)+'px';cast.style.width=width+'px';
+  cast.style.background=`linear-gradient(${side>0?90:270}deg,rgba(0,0,0,.05),rgba(0,0,0,.34) 80%,transparent)`;
+  cast.style.opacity=Math.sin(Math.PI*t);
+}
+async function prepare(dir){
+  const to=target(dir);if(to===null)return null;
+  busy=true;const token=openToken,w=W,h=H;
+  try{
+    const a=view(page),b=view(to);
+    const [al,ar,bl,br]=await Promise.all([...a,...b].map(getPage));
+    if(token!==openToken||w!==W||h!==H||!busy)return null;
+    let built,d=dir,reverse=false;
+    if(single){
+      d=1;reverse=dir<0;
+      built=buildLeaf(reverse?br:ar,null,1,0);
+      put(R,reverse?ar:br);
+    }else if(dir>0){built=buildLeaf(ar,bl,1,W);put(L,al);put(R,br);}
+    else{built=buildLeaf(al,br,-1,0);put(L,bl);put(R,ar);}
+    flip={...built,dir:d,reverse,to,from:page,views:[a,b],pages:[[al,ar],[bl,br]],t:0};
+    book.append(built.leaf);
+    pose(reverse?1:0);
+    return flip;
+  }catch{busy=false;say('This page could not be displayed.');return null;}
+}
+const posed=(f,p)=>{f.t=p;pose(f.reverse?1-p:p);};
+function animate(f,end){
+  return new Promise(res=>{
+    const start=f.t, still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const time=still?1:Math.max(220,900*Math.abs(end-start)), t0=performance.now();
+    if(end===1)shift(f.views[1]);else shift(f.views[0]);
+    const tick=now=>{
+      if(flip!==f)return res(false);
+      const k=Math.min(1,(now-t0)/time), e=.5-Math.cos(Math.PI*k)/2;
+      posed(f,start+(end-start)*e);
+      k<1?requestAnimationFrame(tick):res(true);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+async function settle(f,commit){
+  if(!await animate(f,commit?1:0))return;
+  const i=commit?1:0;
+  if(commit)page=f.to;
+  put(L,f.pages[i][0]);put(R,f.pages[i][1]);
+  f.leaf.remove();cast.style.opacity=0;flip=null;busy=false;
+  edges();sync();remember();preload();
+  if(queued){const d=queued;queued=0;turn(d);}
+}
+async function turn(dir){
+  if(busy){queued=dir;return;}
+  const f=await prepare(dir);
+  if(f)settle(f,true);else busy=false;
+}
+function endFlip(){
+  if(flip){flip.leaf.remove();flip=null;}
+  cast.style.opacity=0;busy=false;queued=0;drag=null;
+}
+
+/* drag a page to turn it by hand, or just click it */
+let drag=null;
+book.addEventListener('pointerdown',e=>{
+  if(busy||!doc||e.button)return;
+  const r=book.getBoundingClientRect();
+  const dir=e.clientX>r.left+r.width*(single?.35:.5)?1:-1;
+  if(target(dir)===null)return;
+  try{book.setPointerCapture(e.pointerId)}catch{}
+  const d=drag={x:e.clientX,dir,p:0,moved:false,done:false,f:null};
+  prepare(dir).then(f=>{
+    if(!f){busy=false;return;}
+    d.f=f;
+    if(d.done)release(d);else posed(f,d.p);
+  });
+});
+book.addEventListener('pointermove',e=>{
+  if(!drag||drag.done)return;
+  const dx=(drag.x-e.clientX)*drag.dir;
+  if(Math.abs(dx)>6)drag.moved=true;
+  drag.p=Math.max(0,Math.min(1,dx/(W*1.5)));
+  if(drag.f)posed(drag.f,drag.p);
+});
+function release(d){settle(d.f,!d.moved||d.p>.22);if(drag===d)drag=null;}
+function lift(){if(!drag)return;drag.done=true;if(drag.f)release(drag);}
+book.addEventListener('pointerup',lift);
+book.addEventListener('pointercancel',lift);
+
+/* ---------- controls ---------- */
+function setSide(open){app.classList.toggle('closed',!open);}
+$('menu').onclick=$('corner').onclick=()=>setSide(app.classList.contains('closed'));
+function peek(top,bottom){document.querySelector('header').classList.toggle('peek',top);document.querySelector('footer').classList.toggle('peek',bottom);}
+addEventListener('pointermove',e=>{
+  if(drag)return;
+  const inTop=!!e.target.closest('header'), inBottom=!!e.target.closest('footer');
+  peek(inTop||e.clientY<14,inBottom||e.clientY>innerHeight-14);
+});
+document.documentElement.addEventListener('pointerleave',()=>peek(false,false));
+/* let go of focus after a mouse click so the bars can slide away again */
+addEventListener('click',e=>{const b=e.target.closest('header button,footer input[type=range]');if(b&&e.detail)b.blur();});
+$('banner').onclick=()=>{hideAd=!hideAd;pref('banner',hideAd?'hidden':'shown');paintBanner();setRatio();layout();};
+$('shade').onclick=()=>setSide(false);
+$('add').onclick=$('add2').onclick=()=>$('file').click();
+$('file').onchange=e=>{const f=[...e.target.files];e.target.value='';addFiles(f);if(innerWidth<=760)setSide(false);};
+$('prev').onclick=()=>turn(-1);
+$('next').onclick=()=>turn(1);
+$('slider').oninput=e=>$('num').value=e.target.value;
+$('slider').onchange=e=>goTo(+e.target.value);
+$('num').onchange=e=>goTo(+e.target.value);
+function paintTheme(){document.documentElement.style.setProperty('--paper',PAPER[theme]);$('theme').textContent=THEMES[theme];}
+$('theme').onclick=()=>{theme=(theme+1)%3;pref('theme',THEMES[theme]);paintTheme();endFlip();cache.clear();if(doc)show();};
+function fullscreen(){
+  try{
+    const p=document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
+    p&&p.catch(()=>say('Full screen is not allowed here.'));
+  }catch{say('Full screen is not allowed here.');}
+}
+$('full').onclick=fullscreen;
+addEventListener('keydown',e=>{
+  if(e.target.tagName==='INPUT'||e.ctrlKey||e.metaKey||e.altKey)return;
+  if(e.key==='ArrowRight'||e.key==='PageDown'){e.preventDefault();turn(1);}
+  else if(e.key==='ArrowLeft'||e.key==='PageUp'){e.preventDefault();turn(-1);}
+  else if(e.key==='Home')goTo(1);
+  else if(e.key==='End'&&doc)goTo(doc.numPages);
+  else if(e.key==='f'||e.key==='F')fullscreen();
+});
+let dragDepth=0;
+const hasFiles=e=>[...e.dataTransfer.types].includes('Files');
+addEventListener('dragenter',e=>{if(hasFiles(e)){dragDepth++;$('drop').hidden=false;}});
+addEventListener('dragleave',e=>{if(hasFiles(e)&&--dragDepth<=0)$('drop').hidden=true;});
+addEventListener('dragover',e=>e.preventDefault());
+addEventListener('drop',e=>{e.preventDefault();dragDepth=0;$('drop').hidden=true;if(e.dataTransfer.files.length)addFiles(e.dataTransfer.files);});
+
+let resizeTimer, lastSize='';
+new ResizeObserver(()=>{
+  const s=stage.clientWidth+'x'+stage.clientHeight;
+  if(s===lastSize)return;lastSize=s;
+  clearTimeout(resizeTimer);resizeTimer=setTimeout(layout,150);
+}).observe(stage);
+
+(async()=>{
+  paintTheme();
+  if(innerWidth<=760)setSide(false);
+  db=await openDB();
+  if(!db)$('note').textContent='This browser is blocking storage, so books last only until you close the page.';
+  try{books=await getAll();}catch{books=[];}
+  renderList();
+  const b=books.find(x=>x.id===pref('open'))||books[0];
+  if(!window.pdfjsLib)say('The PDF engine did not load. Check your internet connection and reload.',0);
+  else if(b)openBook(b);
+  else if(innerWidth<=760)setSide(false);
+})();
+</script>
+</body>
+</html>
