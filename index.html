@@ -386,14 +386,15 @@ function target(dir){
   if(k<0||k>Math.floor(doc.numPages/2))return null;
   return Math.max(1,2*k);
 }
-function layout(){
+function layout(onlyIfChanged){
   if(!doc)return;
-  endFlip();
   const narrow=innerWidth<=760;
   const aw=stage.clientWidth-(narrow?88:140), ah=stage.clientHeight-10;
   const h2=Math.min(ah,aw/(2*ratio)), h1=Math.min(ah,aw/ratio);
-  single=stage.clientWidth<620||h2<h1*.72;
-  H=Math.floor(single?h1:h2);W=Math.floor(H*ratio);
+  const one=stage.clientWidth<620||h2<h1*.72, high=Math.floor(one?h1:h2);
+  if(onlyIfChanged===true&&one===single&&high===H&&Math.floor(high*ratio)===W)return;
+  endFlip();
+  single=one;H=high;W=Math.floor(H*ratio);
   book.style.width=(single?W:2*W)+'px';book.style.height=H+'px';
   book.className=single?'single':'spread';
   L.hidden=single;L.style.cssText=`left:0;width:${W}px`;
@@ -842,7 +843,7 @@ let resizeTimer, lastSize='';
 new ResizeObserver(()=>{
   const s=stage.clientWidth+'x'+stage.clientHeight;
   if(s===lastSize)return;lastSize=s;
-  clearTimeout(resizeTimer);resizeTimer=setTimeout(layout,150);
+  clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>layout(true),150);
 }).observe(stage);
 
 const CLOUD=!!(window.PAGEWISE_FIREBASE&&window.PAGEWISE_FIREBASE.apiKey);
