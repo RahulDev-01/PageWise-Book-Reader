@@ -13,15 +13,24 @@ let sessionKey = read(KEY);
 document.head.insertAdjacentHTML('beforeend', `<style>
 #aiBtn{position:absolute;right:10px;top:54px;z-index:15;opacity:.55;background:rgba(20,18,15,.82)}
 #aiBtn:hover,#aiBtn:focus-visible{opacity:1}
-#ai{position:fixed;top:0;bottom:0;right:0;width:min(390px,100%);z-index:40;background:var(--side);border-left:1px solid var(--line);display:flex;flex-direction:column;box-shadow:-14px 0 40px #0008}
+#ai{position:fixed;top:0;bottom:0;right:0;width:var(--aiw);z-index:40;background:var(--side);border-left:1px solid var(--line);display:flex;flex-direction:column}
+:root{--aiw:clamp(300px,23vw,400px)}
+/* wide screens: the panel sits beside the book, which shrinks to make room, so no page is ever covered */
+@media(min-width:1000px){body.ai-open #app{padding-right:var(--aiw)}}
+/* small screens: a sheet from the bottom */
+@media(max-width:999px){#ai{top:auto;left:0;width:100%;height:65%;border-left:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;box-shadow:0 -14px 40px #0009}}
+#aiBody{font-size:15px;line-height:1.65}
+#aiMore{align-self:flex-start;text-decoration:underline;color:var(--muted)}
 #ai .top{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 14px;height:52px;flex:none;border-bottom:1px solid var(--line)}
 #ai h2{font:600 17px Fraunces,Georgia,serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#aiBody{flex:1;overflow:auto;padding:16px;user-select:text;overflow-wrap:anywhere}
+#aiBody{flex:1;min-height:0;overflow:auto;padding:18px;user-select:text;overflow-wrap:anywhere}
 #aiBody h3{font:600 15px Fraunces,Georgia,serif;color:var(--accent);margin:18px 0 6px}
 #aiBody h3:first-child{margin-top:0}
 #aiBody ul{padding-left:18px}#aiBody li{margin-bottom:7px}
 #aiBody p{margin-bottom:10px}
 #ai .foot{display:flex;flex-direction:column;gap:8px;padding:12px 16px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+#aiSettings{display:flex;flex-direction:column;gap:8px}
+#aiSettings[hidden]{display:none}
 #aiKeyRow{display:flex;gap:6px}
 #aiKey{flex:1;min-width:0;height:34px;padding:0 10px;border-radius:7px;border:1px solid var(--line);background:var(--desk);color:var(--text);font:inherit}
 #ai .go{padding:8px 14px;border-radius:7px;background:var(--accent);color:#231a08;font-weight:600}
@@ -32,10 +41,12 @@ document.body.insertAdjacentHTML('beforeend', `<aside id="ai" aria-label="Chapte
 <div class="top"><h2 id="aiTitle">Chapter insights</h2><button class="ic" id="aiClose" type="button" aria-label="Close">✕</button></div>
 <div id="aiBody" aria-live="polite"></div>
 <div class="foot">
+<button type="button" id="aiMore" aria-expanded="false">⚙ Key and settings</button>
+<div id="aiSettings">
 <div id="aiKeyRow"><input id="aiKey" type="password" autocomplete="off" placeholder="Paste your Gemini API key" aria-label="Gemini API key"><button class="go" id="aiSave" type="button">Save</button></div>
 <label><input type="checkbox" id="aiAuto"> Show automatically when I finish a chapter</label>
 <span>Your key stays in this browser. The chapter's text is sent to Google to create the notes.</span>
-</div></aside>`);
+</div></div></aside>`);
 /* the sidebar styles apply to every <aside>, so reset the ones this panel must not inherit */
 $('ai').style.margin = '0';
 
@@ -131,11 +142,14 @@ Reply as JSON with these fields:
 
 CHAPTER TEXT:
 ${text}`;
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
-    method: 'POST',
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 90000);
+  let res;
+  try { res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
+    method: 'POST', signal: stop.signal,
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': sessionKey },
     body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json' } })
-  });
+  }); } catch (e) { throw e.name === 'AbortError' ? new Error('Gemini took too long to answer.') : e; }
+  finally { clearTimeout(timer); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const why = (data.error && data.error.message) || res.statusText;
@@ -177,8 +191,9 @@ async function show(ch, again) {
   if (shown !== id) return;
   if (saved) return paint(ch, saved);
   if (!sessionKey) return body(el('p', 'Paste your Gemini API key below and press Save to get the notes for pages ' + ch.start + ' to ' + ch.end + '.'));
-  body(el('p', 'Reading pages ' + ch.start + ' to ' + ch.end + '…'));
+  body(el('p', 'Reading pages ' + ch.start + ' to ' + ch.end + '…'), el('p', 'Gemini is writing your notes. This can take a little while, so keep reading.'));
   if (pending.has(id)) return;
+  settings(false);
   pending.add(id);
   try {
     const text = await textOf(d, ch);
@@ -227,6 +242,13 @@ sync = function () {
   if (doc !== known) { known = doc; close(); if (doc) chapters(doc); }
 };
 
+/* make room for the panel while it is open (the book re-fits itself when its space changes) */
+new MutationObserver(() => document.body.classList.toggle('ai-open', !$('ai').hidden)).observe($('ai'), { attributes: true, attributeFilter: ['hidden'] });
+/* the key box is only in the way once a key is saved, so it folds away */
+const settings = open => { $('aiSettings').hidden = !open; $('aiMore').setAttribute('aria-expanded', open); };
+$('aiMore').onclick = () => settings($('aiSettings').hidden);
+settings(!sessionKey);
+
 $('aiBtn').onclick = () => $('ai').hidden ? showCurrent() : close();
 $('aiClose').onclick = close;
 $('aiAuto').checked = read(AUTO) !== 'off';
@@ -237,6 +259,7 @@ $('aiSave').onclick = () => {
   const v = $('aiKey').value.trim();
   if (!v && !sessionKey) return;
   sessionKey = v; write(KEY, v); keyState();
+  settings(!v);
   if (v && lastAsked) show(lastAsked);
 };
 addEventListener('keydown', e => {
