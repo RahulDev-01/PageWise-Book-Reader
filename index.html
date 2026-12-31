@@ -100,9 +100,17 @@ main{position:relative}
 #tools button[aria-pressed=true]{border-color:#fff;box-shadow:0 0 0 2px #0009}
 #tools button i{width:18px;height:18px;border-radius:50%;display:block}
 #tools svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-#tools.min{opacity:.45}
-#tools.min:hover,#tools.min:focus-within{opacity:1}
-#tools.min button:not(.fold){display:none}
+#tools:not(.open){opacity:.55}
+#tools:not(.open):hover{opacity:1}
+#tools:not(.open) button:not(.fold){display:none}
+#bm{position:absolute;right:10px;top:10px;z-index:15;opacity:.55;display:grid;place-items:center;background:rgba(20,18,15,.82)}
+#bm:hover,#bm:focus-visible,#bm[aria-pressed=true]{opacity:1}
+#bm svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
+#bm[aria-pressed=true] svg{fill:var(--accent);stroke:var(--accent)}
+.marks{display:flex;flex-wrap:wrap;gap:6px;padding:4px 8px 8px 16px}
+.marks button{font-size:12px;padding:3px 9px;border:1px solid var(--line);border-radius:20px;color:var(--accent)}
+#account{border-top:1px solid var(--line);padding:10px 14px;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+#account button{display:block;margin-top:6px;text-decoration:underline;color:var(--text)}
 #book.marking{cursor:crosshair}
 #book.erasing{cursor:cell}
 @media(max-height:680px) and (min-width:761px){#tools{gap:1px}#tools button{width:24px;height:24px}}
@@ -118,6 +126,7 @@ main{position:relative}
     <input type="file" id="file" accept="application/pdf,.pdf" multiple hidden>
     <div id="note">Books are saved in this browser only.</div>
     <ul id="list"></ul>
+    <div id="account" hidden></div>
   </aside>
   <div id="shade"></div>
   <main>
@@ -130,6 +139,7 @@ main{position:relative}
     </header>
     <button class="ic" id="corner" aria-label="Show or hide library">&#9776;</button>
     <div id="stage">
+      <button class="ic" id="bm" title="Bookmark this page (B)" aria-label="Bookmark this page" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg></button>
       <div id="tools" role="toolbar" aria-label="Highlighter" hidden></div>
       <div id="empty">
         <h2>Your shelf is empty</h2>
@@ -155,6 +165,10 @@ main{position:relative}
 <div id="drop" hidden>Drop your PDF to add it</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/firebase@12.19.0/firebase-app-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/firebase@12.19.0/firebase-auth-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/firebase@12.19.0/firebase-firestore-compat.js"></script>
+<script src="firebase-config.js"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -179,14 +193,15 @@ function tx(store,mode,fn){
     t.oncomplete=()=>res(r&&r.result); t.onerror=t.onabort=()=>rej(t.error);
   });
 }
-const getAll=()=>db?tx('books','readonly',s=>s.getAll()):Promise.resolve([...mem.books.values()]);
-const getFile=id=>db?tx('files','readonly',s=>s.get(id)):Promise.resolve(mem.files.get(id));
-const putMeta=b=>db?tx('books','readwrite',s=>s.put(b)):Promise.resolve(mem.books.set(b.id,b));
+let getAll=()=>db?tx('books','readonly',s=>s.getAll()):Promise.resolve([...mem.books.values()]);
+let getFile=id=>db?tx('files','readonly',s=>s.get(id)):Promise.resolve(mem.files.get(id));
+let putMeta=b=>db?tx('books','readwrite',s=>s.put(b)):Promise.resolve(mem.books.set(b.id,b));
 const putFile=f=>db?tx('files','readwrite',s=>s.put(f)):Promise.resolve(mem.files.set(f.id,f));
-async function removeBook(id){
+let removeBook=async function(id){
   if(db){await tx('books','readwrite',s=>s.delete(id));await tx('files','readwrite',s=>s.delete(id));}
   else{mem.books.delete(id);mem.files.delete(id);}
-}
+};
+let saveNew=async(b,data)=>{await putFile({id:b.id,data});await putMeta(b);};
 const pref=(k,v)=>{try{if(v===undefined)return localStorage.getItem('pagewise.'+k);localStorage.setItem('pagewise.'+k,v)}catch{return null}};
 
 /* ---------- state ---------- */
@@ -223,6 +238,14 @@ function renderList(){
       renderList();
     };
     li.append(open,del);ul.append(li);
+    if(cur&&cur.id===b.id&&b.bookmarks&&b.bookmarks.length){
+      const row=document.createElement('li');row.className='marks';
+      for(const p of b.bookmarks){
+        const chip=document.createElement('button');chip.textContent='🔖 Page '+p;
+        chip.onclick=()=>{goTo(p);if(innerWidth<=760)setSide(false);};row.append(chip);
+      }
+      ul.append(row);
+    }
   }
 }
 
@@ -243,10 +266,10 @@ async function addFiles(files){
       const vp=p.getViewport({scale:100/v.width});c.width=vp.width;c.height=vp.height;
       await p.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
       const b={id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),name:f.name,title:f.name.replace(/\.pdf$/i,'').replace(/[_]+/g,' '),size:f.size,pages:d.numPages,last:1,added:Date.now(),thumb:c.toDataURL('image/jpeg',.8)};
-      await putFile({id:b.id,data});await putMeta(b);
-      books.push(b);first=first||b;say('');
+      await saveNew(b,data);
+      if(!books.some(x=>x.id===b.id))books.push(b);first=first||b;say('');
     }catch(e){
-      say(e&&e.name==='PasswordException'?f.name+' is password protected, so it cannot be opened.':e&&e.name==='QuotaExceededError'?'Browser storage is full. Remove a book and try again.':'Could not read '+f.name+'. The file may be damaged.',6000);
+      if(!(e&&e.handled))say(e&&e.name==='PasswordException'?f.name+' is password protected, so it cannot be opened.':e&&e.name==='QuotaExceededError'?'Browser storage is full. Remove a book and try again.':'Could not read '+f.name+'. The file may be damaged.',6000);
     }finally{d&&d.destroy();}
   }
   renderList();
@@ -406,6 +429,7 @@ function preload(){
 }
 function sync(){
   const n=doc?doc.numPages:0;
+  syncBookmark();
   $('prev').disabled=target(-1)===null;$('next').disabled=target(1)===null;
   const s=$('slider'),i=$('num');s.disabled=i.disabled=!doc;
   s.max=n||1;s.value=page;i.value=doc?page:'';$('of').textContent='/ '+n;
@@ -561,14 +585,14 @@ const markDBReady=new Promise(res=>{
     q.onsuccess=()=>res(q.result);q.onerror=q.onblocked=()=>res(null);
   }catch{res(null)}
 });
-async function loadMarks(key){
+let loadMarks=async function(key){
   markDB=await markDBReady;if(!markDB)return {};
   return new Promise(res=>{
     const q=markDB.transaction('marks').objectStore('marks').get(key);
     q.onsuccess=()=>res(q.result||{});q.onerror=()=>res({});
   });
-}
-function saveMarks(){
+};
+let saveMarks=function(n){
   const fail=()=>say('This highlight could not be saved. Browser storage is blocked or full.',6000);
   if(!markDB)return fail();
   try{
@@ -576,7 +600,7 @@ function saveMarks(){
     t.onabort=t.onerror=fail;
   }catch{fail()}
   try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch{}
-}
+};
 
 function paintMarks(canvas,base,list){
   const g=canvas.getContext('2d'), m=base.map;
@@ -688,13 +712,13 @@ function finishStroke(s){
   stroke=null;
   if(!s.changed){marks[s.n]=s.before;redraw(s.slot);return;}
   history.push({n:s.n,list:s.before});if(history.length>50)history.shift();
-  saveMarks();
+  saveMarks(s.n);
 }
 function undo(){
   const h=history.pop();
   if(!h){say('Nothing to undo.',1500);return;}
   if(busy)endFlip();
-  marks[h.n]=h.list;saveMarks();
+  marks[h.n]=h.list;saveMarks(h.n);
   [L,R].forEach(el=>{if(el.base&&el.base.n===h.n)redraw(el);});
 }
 book.addEventListener('pointermove',e=>{
@@ -714,31 +738,55 @@ function setTool(t){
   tool=t;
   book.classList.toggle('marking',!!t&&t!=='erase');book.classList.toggle('erasing',t==='erase');
   $('tools').querySelectorAll('[data-t]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===(t||'')));
+  const fold=$('tools').querySelector('.fold');
+  if(fold){fold.innerHTML=!t?PEN:t==='erase'?$('tools').querySelector('[data-t=erase]').innerHTML:`<i style="background:${COLORS[t]}"></i>`;}
 }
-let foldTools;
+let lastPointer='mouse';
+const openTools=open=>$('tools').classList.toggle('open',open);
+const PEN='<svg viewBox="0 0 24 24"><path d="M4 20h6M14 4l6 6-9 9H5v-6z M11 7l6 6"/></svg>';
 (function buildTools(){
   const icon=d=>`<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
   const add=(label,html,t,fn)=>{
     const b=document.createElement('button');b.type='button';b.title=label;b.setAttribute('aria-label',label);b.innerHTML=html;
     if(t!==null){b.dataset.t=t;b.setAttribute('aria-pressed',t==='');}
-    b.onclick=fn||(()=>setTool(tool===t?null:t||null));
+    b.onclick=fn||(()=>{setTool(tool===t?null:t||null);if(lastPointer!=='mouse')openTools(false);});
     $('tools').append(b);
   };
-  /* the fold button shrinks the whole toolbar to one small icon; highlights on the page stay */
-  const pen=icon('M4 20h6M14 4l6 6-9 9H5v-6z M11 7l6 6'), close=icon('M6 6l12 12M18 6L6 18');
-  add('Hide highlighter tools',close,null,()=>foldTools(!$('tools').classList.contains('min')));
-  const fold=$('tools').lastChild;fold.className='fold';
-  foldTools=min=>{
-    $('tools').classList.toggle('min',min);fold.innerHTML=min?pen:close;
-    const label=min?'Show highlighter tools':'Hide highlighter tools';fold.title=label;fold.setAttribute('aria-label',label);
-    if(min)setTool(null);pref('tools',min?'min':'open');
-  };
+  /* a small pen icon that opens into the full toolbar while the mouse is over it (or on tap) */
+  add('Highlighter tools',PEN,null,()=>{
+    if(lastPointer==='mouse'){setTool(null);openTools(true);}
+    else openTools(!$('tools').classList.contains('open'));
+  });
+  $('tools').lastChild.className='fold';
   add('Read and turn pages (Esc)',icon('M6 3l13 10h-7l-3 7z'),'');
   for(const [name,hex] of Object.entries(COLORS))add(name[0].toUpperCase()+name.slice(1)+' highlighter',`<i style="background:${hex}"></i>`,name);
   add('Eraser (E)',icon('M7 20h13M4 15l9-10 7 7-7 8H9z M9 10l7 7'),'erase');
   add('Undo (Ctrl+Z)',icon('M9 7L4 12l5 5M4 12h10a6 6 0 016 6'),null,undo);
-  if(pref('tools')==='min')foldTools(true);
+  const bar=$('tools');let closing;
+  bar.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse'){clearTimeout(closing);openTools(true);}});
+  bar.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')closing=setTimeout(()=>openTools(false),250);});
+  bar.addEventListener('pointerdown',e=>lastPointer=e.pointerType);
+  /* keyboard users: open on Tab focus, close when focus leaves */
+  bar.addEventListener('focusin',e=>{if(e.target.matches(':focus-visible'))openTools(true);});
+  bar.addEventListener('focusout',e=>{if(!bar.contains(e.relatedTarget)&&!bar.matches(':hover'))openTools(false);});
+  addEventListener('pointerdown',e=>{if(!bar.contains(e.target))openTools(false);});
 })();
+
+/* ---------- page bookmarks ---------- */
+let saveBookmarks=b=>putMeta(b);
+const openPages=()=>doc?view(page).filter(Boolean):[];
+function syncBookmark(){
+  const on=!!cur&&openPages().some(p=>(cur.bookmarks||[]).includes(p));
+  $('bm').hidden=!doc;$('bm').setAttribute('aria-pressed',on);
+}
+function toggleBookmark(){
+  if(!cur||!doc)return;
+  const here=openPages(), list=cur.bookmarks||[], on=here.some(p=>list.includes(p));
+  cur.bookmarks=on?list.filter(p=>!here.includes(p)):[...list,page].sort((a,b)=>a-b);
+  Promise.resolve(saveBookmarks(cur)).catch(()=>say('The bookmark could not be saved.'));
+  syncBookmark();renderList();say(on?'Bookmark removed':'Page '+page+' bookmarked',1500);
+}
+$('bm').onclick=toggleBookmark;
 
 /* ---------- controls ---------- */
 function setSide(open){app.classList.toggle('closed',!open);}
@@ -775,7 +823,8 @@ addEventListener('keydown',e=>{
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();if(doc)undo();return;}
   if(e.ctrlKey||e.metaKey)return;
   if(e.key==='Escape'){setTool(null);return;}
-  if((e.key==='e'||e.key==='E')&&doc){if($('tools').classList.contains('min'))foldTools(false);setTool(tool==='erase'?null:'erase');return;}
+  if(e.key==='b'||e.key==='B'){toggleBookmark();return;}
+  if((e.key==='e'||e.key==='E')&&doc){setTool(tool==='erase'?null:'erase');return;}
   if(e.key==='ArrowRight'||e.key==='PageDown'){e.preventDefault();turn(1);}
   else if(e.key==='ArrowLeft'||e.key==='PageUp'){e.preventDefault();turn(-1);}
   else if(e.key==='Home')goTo(1);
@@ -796,10 +845,14 @@ new ResizeObserver(()=>{
   clearTimeout(resizeTimer);resizeTimer=setTimeout(layout,150);
 }).observe(stage);
 
+const CLOUD=!!(window.PAGEWISE_FIREBASE&&window.PAGEWISE_FIREBASE.apiKey);
+let dbOpened;const dbReady=new Promise(r=>dbOpened=r);
 (async()=>{
   paintTheme();
   if(innerWidth<=760)setSide(false);
   db=await openDB();
+  dbOpened();
+  if(CLOUD)return;
   if(!db)$('note').textContent='This browser is blocking storage, so books last only until you close the page.';
   try{books=await getAll();}catch{books=[];}
   renderList();
@@ -809,5 +862,7 @@ new ResizeObserver(()=>{
   else if(innerWidth<=760)setSide(false);
 })();
 </script>
+<script src="cloud.js"></script>
+<script src="insights.js"></script>
 </body>
 </html>
