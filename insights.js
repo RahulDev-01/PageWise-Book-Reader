@@ -7,7 +7,7 @@
 const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-latest'];
 const FIRST_WAIT = 25000, IDLE_WAIT = 30000;
 const MAX_CHARS = 200000;
-const AI_NAME = 'Rahul AI';           /* change this to rename your reading assistant */
+const AI_NAME = 'AskBook AI';           /* change this to rename your reading assistant */
 const BOOK_CHARS = 900000;        /* how much of the book is sent with a chat question */
 const KEY = 'pagewise.gemini', AUTO = 'pagewise.autoInsights';
 const read = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
@@ -30,18 +30,20 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 #nbBtn:hover,#nbBtn:focus-visible{opacity:1}
 #nbBtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 #app.zen #nbBtn{display:none!important}
-#nb{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;background:var(--side);color:var(--text)}
+#nb{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;background:radial-gradient(circle at 50% 40%,#3a3027,#17130f 75%);color:var(--text)}
 #nb[hidden]{display:none}
-#nb .nh{display:flex;align-items:center;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line)}
-#nb .nh h2{flex:1;min-width:0;margin:0;font:600 18px Fraunces,Georgia,serif;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#nbBody{flex:1;overflow:auto;padding:4px 16px 40px;line-height:1.6;user-select:text}
-#nbBody>*{max-width:720px;margin-left:auto;margin-right:auto}
-#nbBody h3{margin-top:28px;color:var(--accent);font:600 16px Fraunces,Georgia,serif}
-#nbBody article{border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-bottom:10px}
-#nbBody article p{margin:4px 0}
-#nbBody .meta{display:flex;gap:10px;align-items:center;color:var(--muted);font-size:12px}
-#nbBody .meta button{text-decoration:underline;padding:2px 0;color:inherit}
-#nbBody .src{color:var(--muted);font-style:italic;font-size:13px}
+#nb .nh{display:flex;align-items:center;gap:8px;padding:8px 14px}
+#nb .nh h2{flex:1;min-width:0;margin:0;font:600 17px Fraunces,Georgia,serif;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#nbDesk{flex:1;position:relative;overflow:hidden;touch-action:none}
+#nbScale{position:absolute;left:50%;top:50%}
+#nbBook{position:relative;width:100%;height:100%;perspective:2600px;transition:transform .6s ease;user-select:none}
+.nbslot{position:absolute;top:0;height:100%;box-shadow:0 18px 50px #000a}
+#nbCast{position:absolute;top:0;height:100%;pointer-events:none;opacity:0;z-index:2}
+#nbBook .leaf{position:absolute;top:0;height:100%;z-index:3;transform-style:preserve-3d;pointer-events:none}
+#nbPrev,#nbNext{position:absolute;top:50%;margin-top:-23px;width:46px;height:46px;border-radius:50%;background:rgba(20,18,15,.85);border:1px solid var(--line);font-size:24px;z-index:5}
+#nbPrev{left:10px}#nbNext{right:10px}#nbPrev:disabled,#nbNext:disabled{opacity:.2}
+#nbCount{text-align:center;padding:0 0 8px;color:var(--muted);font-size:12px}
+@media(max-width:700px){#nbPrev,#nbNext{top:auto;bottom:4px}}
 #mean .saved{display:flex;gap:10px;align-items:center;padding:0 14px 10px;color:var(--muted);font-size:12px;flex:none}
 #mean .saved button{text-decoration:underline;color:inherit}
 #aiNotes:empty+#aiChat{margin-top:0;border-top:0;padding-top:0}
@@ -601,71 +603,237 @@ async function highlightTexts(d) {
   }
   return out;
 }
+/* the look of a notebook page: used on screen and in the downloaded file */
+const PW = 460, PH = 672, STRIPS = 14;
+const PAGE_CSS = `
+.np{position:relative;width:${PW}px;height:${PH}px;overflow:hidden;box-sizing:border-box;color:#27313f;text-align:left;
+ font:16px/28px Kalam,'Segoe Print','Comic Sans MS',cursive;
+ background:linear-gradient(90deg,transparent 46px,#e8909099 46px,#e8909099 48px,transparent 48px),repeating-linear-gradient(transparent 0 27px,#9fbbd877 27px 28px) 0 16px/100% 560px no-repeat,#fffaf0;
+ -webkit-print-color-adjust:exact;print-color-adjust:exact}
+.np.l{box-shadow:inset -22px 0 24px -20px #0006}.np.r{box-shadow:inset 22px 0 24px -20px #0006}
+.np .in{position:absolute;left:60px;right:22px;top:44px;height:560px;overflow:hidden;display:flow-root}
+.np .in>*{margin:0;overflow-wrap:anywhere}
+.np .num{position:absolute;bottom:18px;left:0;right:0;text-align:center;color:#9a8870;font-size:13px}
+.np h3{font:600 23px/56px Fraunces,Georgia,serif;color:#b4472e;border:0}
+.np .word{color:#6d3fd0;font-weight:700;font-size:19px}
+.np .mean{color:#1d4f91}
+.np .quote{color:#8a6a4a;font-style:italic;font-size:14px}
+.np .chap{color:#0f7a6c;font:600 18px/28px Fraunces,Georgia,serif}
+.np .label{color:#b4472e;font-weight:700}
+.np .tip{color:#2f7d32;padding-left:16px;text-indent:-14px}
+.np .write{color:#1d4f91;padding-left:16px;text-indent:-14px}
+.np .try{color:#8a2f8f}
+.np .none{color:#9a8870}
+.np .hl mark{color:#1f1a14;padding:1px 3px;border-radius:3px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.np .foot{display:flex;gap:14px;height:28px;font-size:13px;color:#9a8870;margin-bottom:28px}
+.np .foot button{font:inherit;color:inherit;background:none;border:0;padding:0;text-decoration:underline;cursor:pointer}
+.np.cover{background:linear-gradient(90deg,#0004 0,#0000 26px),linear-gradient(135deg,#7a2f2a,#4a1a1d);color:#f6e7c4;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:36px;text-align:center}
+.np.cover .frame{position:absolute;inset:18px;border:2px solid #d9a441;border-radius:6px;pointer-events:none}
+.np.cover h1{font:600 30px/40px Fraunces,Georgia,serif;margin:0 0 6px;color:#f1c86a}
+.np.cover p{margin:0 0 30px;font-size:17px;max-height:84px;overflow:hidden}
+.np.cover button{display:block;width:240px;font:inherit;line-height:38px;color:inherit;background:#0003;border:1px solid #d9a44188;border-radius:8px;margin-top:10px;cursor:pointer}`;
+const nbStyle = document.createElement('style'); nbStyle.textContent = PAGE_CSS; document.head.append(nbStyle);
+const FONT = 'https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&display=swap';
+const nbFont = document.createElement('link'); nbFont.rel = 'stylesheet'; nbFont.href = FONT; document.head.append(nbFont);
+
 const nb = document.createElement('section');
 nb.id = 'nb'; nb.hidden = true; nb.setAttribute('role', 'dialog'); nb.setAttribute('aria-label', 'My notebook');
-nb.innerHTML = '<div class="nh"><h2 id="nbTitle">My notebook</h2><button class="go" id="nbSave" type="button">Download</button><button class="ic" id="nbClose" type="button" aria-label="Close notebook">✕</button></div><div id="nbBody"></div>';
+nb.innerHTML = '<div class="nh"><h2 id="nbTitle">My notebook</h2><button class="go" id="nbSave" type="button">Download</button><button class="ic" id="nbClose" type="button" aria-label="Close notebook">✕</button></div>'
+  + '<div id="nbDesk"><div id="nbScale"><div id="nbBook"><div class="nbslot" id="nbL"></div><div class="nbslot" id="nbR"></div><div id="nbCast"></div></div></div>'
+  + '<button id="nbPrev" type="button" aria-label="Previous notebook page">‹</button><button id="nbNext" type="button" aria-label="Next notebook page">›</button></div><div id="nbCount" aria-live="polite"></div>';
 document.body.append(nb);
 const nbBtn = el('button', '', 'ic');
 nbBtn.id = 'nbBtn'; nbBtn.type = 'button'; nbBtn.hidden = true;
 nbBtn.title = 'My notebook (N)'; nbBtn.setAttribute('aria-label', 'My notebook');
 nbBtn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 3v18M11.5 8h4M11.5 12h4"/></svg>';
 stage.append(nbBtn);
-let nbRun = 0;
-function closeNotebook() { nbRun++; nb.hidden = true; nbBtn.blur(); }
+
+/* one = one page at a time (phones); at = which spread (or which page) is open */
+let nbRun = 0, sheets = [], at = 0, one = false, leaf = null, sections = {}, wordList = [], data = null;
+function closeNotebook() { nbRun++; leaf = null; nb.hidden = true; nbBtn.blur(); }
 const goPage = n => { closeNotebook(); goTo(n); };
-function entry(page_, ...nodes) {
-  const a = el('article'), meta = el('div', '', 'meta'), go = el('button', 'Page ' + page_);
-  go.type = 'button'; go.onclick = () => goPage(page_); meta.append(go); a.append(...nodes, meta);
-  return a;
+
+/* ---- laying the entries out on pages ---- */
+function sheet() {
+  const p = el('div', '', 'np'); p.append(el('div', '', 'in'), el('div', String(sheets.length), 'num'));
+  sheets.push(p); $('nbDesk').append(p); p.style.cssText = 'position:absolute;left:0;top:0;visibility:hidden';
+  return p.firstChild;
 }
+const fits = box => box.scrollHeight <= box.clientHeight + 1;
+/* empty height left on a page */
+const room = box => box.clientHeight - (box.lastElementChild ? box.lastElementChild.offsetTop + box.lastElementChild.offsetHeight : 0);
+/* put a block on the current page, carrying long text over to the next one */
+function place(box, node) {
+  box.append(node);
+  if (fits(box)) return box;
+  node.remove();
+  const mark = node.querySelector('mark'), target = mark || node;
+  const words = target.childElementCount ? [] : target.textContent.split(' ');
+  /* short entries move whole; long ones fill the rest of this page first */
+  if (box.childElementCount && (words.length < 25 || room(box) < 56)) return place(sheet(), node);
+  if (!words.length) { sheet().append(node); return node.parentNode; }
+  box.append(node);
+  let lo = 0, hi = words.length;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; target.textContent = words.slice(0, mid).join(' '); if (fits(box)) lo = mid; else hi = mid - 1; }
+  if (!lo) { node.remove(); target.textContent = words.join(' '); return place(box.childElementCount ? sheet() : box, node); }
+  target.textContent = words.slice(0, lo).join(' ');
+  if (lo === words.length) return box;
+  const rest = node.cloneNode(true); (rest.querySelector('mark') || rest).textContent = words.slice(lo).join(' ');
+  return place(sheet(), rest);
+}
+function foot(pageNo, remove) {
+  const f = el('div', '', 'foot'), go = el('button', 'Page ' + pageNo);
+  go.type = 'button'; go.dataset.go = pageNo; f.append(go);
+  if (remove) { const r = el('button', 'Remove'); r.type = 'button'; r.dataset.remove = remove; f.append(r); }
+  return f;
+}
+function layout_() {
+  const { words, lights, notes, list, title } = data;
+  sheets.forEach(p => p.remove()); sheets = []; sections = {};
+  const cover = el('div', '', 'np cover');
+  cover.append(el('div', '', 'frame'), el('h1', 'My notebook'), el('p', title));
+  sheets.push(cover);
+  const section = (key, name, items, empty) => {
+    let box = sheet();
+    sections[key] = { name: name + (items ? ' (' + items.length + ')' : ''), sheet: sheets.length - 1 };
+    box.append(el('h3', sections[key].name));
+    if (!items) box = place(box, el('p', 'Could not load this. Check your connection and open the notebook again.', 'none'));
+    else if (!items.length) box = place(box, el('p', empty, 'none'));
+    else for (const blocks of items) {
+      /* start an entry on a new page rather than leaving its heading alone at the bottom */
+      if (box.childElementCount && room(box) < 84) box = sheet();
+      for (const node of blocks) {
+        const before = node.classList.contains('foot') ? box.lastElementChild : null, old = box;
+        box = place(box, node);
+        /* don't leave an entry's "Page · Remove" line alone at the top of the next page */
+        if (before && box !== old && before.previousElementSibling) {
+          box.prepend(before);
+          if (!fits(box)) old.append(before);
+        }
+      }
+    }
+  };
+  section('words', 'My words', words && words.map(w => [el('p', w.w, 'word'), el('p', w.m, 'mean'), ...(w.s && w.s !== w.w ? [el('p', '“' + w.s + '”', 'quote')] : []), foot(w.p, w.id)]),
+    'No words yet. Pick the meaning pen and draw over a word.');
+  section('lights', 'Highlights', lights && lights.map(h => {
+    if (!h.text) return [el('p', 'A highlight on a picture or scanned page', 'none'), foot(h.n)];
+    const p = el('p', '', 'hl'), m = el('mark', h.text); m.style.background = COLORS[h.c] || '#ffe066'; p.append(m);
+    return [p, foot(h.n)];
+  }), 'No highlights yet.');
+  section('notes', 'Chapter notes', notes && notes.map(({ start, note }) => {
+    const ch = list.find(c => c.start === start);
+    return [el('p', ch ? ch.title : 'Notes from page ' + start, 'chap'), el('p', note.message || '', 'mean'),
+      el('p', 'Important insights', 'label'), ...(note.insights || []).map(t => el('p', '★ ' + t, 'tip')),
+      el('p', 'Write in your notebook', 'label'), ...(note.notebook || []).map(t => el('p', '✎ ' + t, 'write')),
+      ...(note.action ? [el('p', 'Try this: ' + note.action, 'try')] : []), foot(start)];
+  }), 'No chapter notes yet. They appear after you finish a chapter.');
+  for (const s_ of Object.values(sections)) { const b_ = el('button', s_.name); b_.type = 'button'; b_.dataset.jump = s_.sheet; cover.append(b_); }
+  sheets.forEach((p, i) => { p.removeAttribute('style'); p.remove(); p.classList.add(i % 2 ? 'l' : 'r'); });
+}
+
+/* ---- showing pages and turning them ---- */
+const spreadOf = i => one ? i : Math.ceil(i / 2);
+const pagesAt = s_ => one ? [null, sheets[s_]] : s_ === 0 ? [null, sheets[0]] : [sheets[2 * s_ - 1], sheets[2 * s_]];
+const lastAt = () => spreadOf(sheets.length - 1);
+const putSheet = (slot, p) => { slot.replaceChildren(...(p ? [p] : [])); slot.style.visibility = p ? '' : 'hidden'; };
+const shiftFor = s_ => $('nbBook').style.transform = !one && s_ === 0 ? `translateX(${-PW / 2}px)` : '';
+function fitNotebook() {
+  one = innerWidth <= 700;
+  const desk = $('nbDesk'), w = one ? PW : PW * 2, k = Math.min((desk.clientWidth - (one ? 16 : 132)) / w, (desk.clientHeight - (one ? 60 : 12)) / PH, 1.4);
+  Object.assign($('nbScale').style, { width: w + 'px', height: PH + 'px', margin: `${-PH / 2}px 0 0 ${-w / 2}px`, transform: `scale(${k})` });
+  if (one) $('nbScale').style.marginTop = -PH / 2 - 22 / k + 'px';
+  for (const [slot, x] of [[$('nbL'), 0], [$('nbR'), one ? 0 : PW]]) Object.assign(slot.style, { left: x + 'px', width: PW + 'px' });
+}
+function openAt(s_) {
+  leaf = null; $('nbBook').querySelectorAll('.leaf').forEach(x => x.remove()); $('nbCast').style.opacity = 0;
+  at = Math.max(0, Math.min(lastAt(), s_));
+  const [l, r] = pagesAt(at);
+  putSheet($('nbL'), l); putSheet($('nbR'), r || null); shiftFor(at); counter();
+}
+function counter() {
+  $('nbPrev').disabled = at === 0; $('nbNext').disabled = at === lastAt();
+  const shown_ = pagesAt(at).filter(Boolean).map(p => sheets.indexOf(p)).filter(i => i > 0);
+  $('nbCount').textContent = shown_.length ? 'Page ' + shown_.join('–') + ' of ' + (sheets.length - 1) : 'Cover';
+}
+/* the turning page is cut into narrow strips that bend, the same way as the book's pages */
+function buildTurn(front, back, dir, left) {
+  const sw = PW / STRIPS, root = el('div', '', 'leaf'), strips = [];
+  root.style.cssText = `left:${left}px;width:${PW}px`;
+  let parent = root;
+  for (let i = 0; i < STRIPS; i++) {
+    const strip = el('div', '', 'strip');
+    strip.style.cssText = `width:${sw}px;left:${i === 0 ? (dir > 0 ? 0 : PW - sw) : (dir > 0 ? sw : -sw)}px;transform-origin:${dir > 0 ? 'left' : 'right'} center`;
+    const x = dir > 0 ? i * sw : PW - (i + 1) * sw;
+    const side = (src, cls, from) => {
+      const f = el('div', '', 'face ' + cls), shade = el('i');
+      f.style.width = sw + 1 + 'px'; if (dir < 0) f.style.left = '-1px';
+      if (src) { const c = src.cloneNode(true); c.style.cssText = `position:absolute;top:0;left:${-from + (dir < 0 ? 1 : 0)}px`; f.append(c); }
+      else f.style.background = '#fffaf0';
+      f.append(shade); return [f, shade];
+    };
+    const [f, fs] = side(front, 'f', x), [b_, bs] = side(back, 'b', PW - sw - x);
+    strip.append(f, b_); parent.append(strip); parent = strip; strips.push({ strip, fs, bs });
+  }
+  return { root, strips };
+}
+function bendTo(t) {
+  const { strips, dir } = leaf, base = 180 * t, step = 38 * Math.sin(Math.PI * t) / (STRIPS - 1);
+  strips.forEach((o, i) => {
+    o.strip.style.transform = i === 0 ? `translateZ(1px) rotateY(${-dir * base}deg)` : `rotateY(${dir * step}deg)`;
+    const dim = Math.sin(Math.max(0, Math.min(Math.PI, (base - step * i) * Math.PI / 180)));
+    o.fs.style.opacity = (dim * .25).toFixed(3); o.bs.style.opacity = (dim * .2).toFixed(3);
+  });
+  const c = Math.cos(Math.PI * t), side = c > 0 ? dir : -dir, width = PW * Math.min(1, Math.abs(c) + .18), cast_ = $('nbCast');
+  if (one && side < 0) { cast_.style.opacity = 0; return; }
+  const spine = one ? 0 : PW;
+  Object.assign(cast_.style, { left: (side > 0 ? spine : spine - width) + 'px', width: width + 'px', background: `linear-gradient(${side > 0 ? 90 : 270}deg,rgba(0,0,0,.04),rgba(0,0,0,.28) 80%,transparent)`, opacity: Math.sin(Math.PI * t) });
+}
+function flipPage(dir) {
+  const to = at + dir;
+  if (leaf || to < 0 || to > lastAt() || !sheets.length) return;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return openAt(to);
+  const a = pagesAt(at), b_ = pagesAt(to), back_ = one && dir < 0;
+  if (one) { leaf = buildTurn(back_ ? b_[1] : a[1], null, 1, 0); putSheet($('nbR'), back_ ? a[1] : b_[1]); }
+  else if (dir > 0) { leaf = buildTurn(a[1], b_[0], 1, PW); putSheet($('nbL'), a[0]); putSheet($('nbR'), b_[1]); }
+  else { leaf = buildTurn(a[0], b_[1], -1, 0); putSheet($('nbL'), b_[0]); putSheet($('nbR'), a[1]); }
+  const mine = leaf, t0 = performance.now();
+  $('nbBook').append(mine.root); bendTo(back_ ? 1 : 0); shiftFor(to);
+  const tick = now => {
+    if (leaf !== mine) return;
+    const k = Math.min(1, (now - t0) / 850), e = .5 - Math.cos(Math.PI * k) / 2;
+    bendTo(back_ ? 1 - e : e);
+    k < 1 ? requestAnimationFrame(tick) : openAt(to);
+  };
+  requestAnimationFrame(tick);
+}
+
 async function openNotebook() {
   if (!doc || !cur) return;
   closeMeaning();
-  const d = doc, key = markKey, run = ++nbRun, out = $('nbBody');
-  $('nbTitle').textContent = 'My notebook · ' + cur.title;
-  out.replaceChildren(el('p', 'Opening your notebook…')); nb.hidden = false; $('nbSave').disabled = true; $('nbClose').focus();
-  const failed = what => () => { if (run === nbRun) out.append(el('p', 'Could not load your ' + what + '. Check your connection and open the notebook again.')); return null; };
-  const words = await loadWords(key).catch(failed('saved words'));
-  const lights = await highlightTexts(d).catch(failed('highlights'));
-  const notes = await allNotes(key).catch(failed('chapter notes'));
+  const d = doc, key = markKey, run = ++nbRun, title = cur.title;
+  $('nbTitle').textContent = 'My notebook · ' + title;
+  nb.hidden = false; $('nbSave').disabled = true; $('nbClose').focus();
+  fitNotebook(); data = null; sheets = []; leaf = null;
+  openAt(0); $('nbCount').textContent = 'Opening your notebook…'; $('nbPrev').disabled = $('nbNext').disabled = true;
+  const none = () => null;
+  const words = await loadWords(key).catch(none);
+  const lights = await highlightTexts(d).catch(none);
+  const notes = await allNotes(key).catch(none);
   const list = await chapters(d).catch(() => []);
+  /* measure the pages with the handwriting font, without waiting long for it */
+  await Promise.race([Promise.all([document.fonts.load('16px Kalam'), document.fonts.load('700 19px Kalam')]).catch(none), new Promise(r => setTimeout(r, 1500))]);
   if (run !== nbRun || d !== doc) return;
-  out.firstChild.remove();
-  const section = (title, items, empty) => {
-    if (!items) return;
-    out.append(el('h3', title + (items.length ? ' (' + items.length + ')' : '')), ...(items.length ? items : [el('p', empty, 'src')]));
-  };
-  section('My words', words && words.map(w => {
-    const a = entry(w.p, el('p', w.w), el('p', w.m), ...(w.s && w.s !== w.w ? [el('p', 'In the book: ' + w.s, 'src')] : []));
-    a.firstChild.style.fontWeight = '600';
-    const remove = el('button', 'Remove'); remove.type = 'button';
-    remove.onclick = () => { removeWord(key, w.id); a.remove(); };
-    a.lastChild.append(remove);
-    return a;
-  }), 'No words yet. Pick the meaning pen and draw over a word.');
-  section('Highlights', lights && lights.map(h => {
-    const a = entry(h.n, el('p', h.text || 'A highlight on a picture or scanned page', h.text ? '' : 'src'));
-    a.style.borderLeft = '4px solid ' + (COLORS[h.c] || '#999');
-    return a;
-  }), 'No highlights yet.');
-  section('Chapter notes', notes && notes.map(({ start, note }) => {
-    const ch = list.find(c => c.start === start);
-    const bullets = items => { const u = el('ul'); (items || []).forEach(t => u.append(el('li', t))); return u; };
-    const a = entry(start, el('p', ch ? ch.title : 'Notes from page ' + start), el('p', note.message || ''), el('p', 'Important insights'), bullets(note.insights),
-      el('p', 'Write in your notebook'), bullets(note.notebook), ...(note.action ? [el('p', 'Try this: ' + note.action)] : []));
-    a.firstChild.style.fontWeight = '600';
-    return a;
-  }), 'No chapter notes yet. They appear after you finish a chapter.');
-  $('nbSave').disabled = false;
+  data = { words, lights, notes, list, title, key };
+  layout_(); openAt(0); $('nbSave').disabled = false;
 }
-/* a single file that opens in any browser and can be printed or saved as PDF */
+/* a single file that opens in any browser; printing it gives one notebook page per sheet */
 function downloadNotebook() {
-  const copy = $('nbBody').cloneNode(true);
-  copy.querySelectorAll('button').forEach(b => b.replaceWith(/^Page /.test(b.textContent) ? b.textContent : ''));
-  const title = el('h1', $('nbTitle').textContent);
-  const page_ = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title.innerHTML}</title><style>body{font:16px/1.6 Georgia,serif;max-width:720px;margin:32px auto;padding:0 16px;color:#222}h1{font-size:24px}h3{margin-top:32px}article{border:1px solid #ddd;border-radius:8px;padding:10px 14px;margin-bottom:10px;break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}article p{margin:4px 0}.meta,.src{color:#666;font-size:13px}</style></head><body>${title.outerHTML}${copy.innerHTML}</body></html>`;
+  const pages = sheets.map(p => { const c = p.cloneNode(true); c.querySelectorAll('button').forEach(b_ => b_.dataset.go ? b_.replaceWith(b_.textContent) : b_.remove()); return c.outerHTML; }).join('');
+  const name = el('title', 'My notebook · ' + cur.title);
+  const file = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${name.outerHTML}<link rel="stylesheet" href="${FONT.replace('&', '&amp;')}"><style>body{margin:0;background:#2a241e;display:flex;flex-direction:column;align-items:center;gap:20px;padding:20px 0}.np{flex:none;zoom:min(1,calc(100vw/480px))}${PAGE_CSS}
+@page{size:${PW}px ${PH}px;margin:0}@media print{body{display:block;padding:0;background:none}.np{zoom:1;break-after:page;box-shadow:none}}</style></head><body>${pages}</body></html>`;
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([page_], { type: 'text/html' }));
+  a.href = URL.createObjectURL(new Blob([file], { type: 'text/html' }));
   a.download = cur.title.replace(/[^\p{L}\p{N} _-]+/gu, ' ').trim().slice(0, 60) + ' notebook.html';
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -673,11 +841,35 @@ function downloadNotebook() {
 nbBtn.onclick = openNotebook;
 $('nbClose').onclick = closeNotebook;
 $('nbSave').onclick = downloadNotebook;
-/* while the notebook is open, keys must not turn pages behind it */
+$('nbPrev').onclick = () => flipPage(-1);
+$('nbNext').onclick = () => flipPage(1);
+/* buttons written on the pages; anywhere else on a page turns it, as in the book */
+let swipe = null;
+$('nbDesk').addEventListener('pointerdown', e => swipe = { x: e.clientX, y: e.clientY });
+$('nbDesk').addEventListener('pointerup', e => {
+  if (!swipe) return;
+  const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y; swipe = null;
+  if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) flipPage(dx < 0 ? 1 : -1);
+  else if (!e.target.closest('button') && e.target.closest('.nbslot') && Math.abs(dx) < 8 && Math.abs(dy) < 8) {
+    const slot = e.target.closest('.nbslot'), r = slot.getBoundingClientRect();
+    flipPage(one ? (e.clientX > r.left + r.width / 3 ? 1 : -1) : slot.id === 'nbR' ? 1 : -1);
+  }
+});
+$('nbBook').addEventListener('click', e => {
+  const b_ = e.target.closest('button');
+  if (!b_) return;
+  if (b_.dataset.go) goPage(+b_.dataset.go);
+  else if (b_.dataset.jump) openAt(spreadOf(+b_.dataset.jump));
+  else if (b_.dataset.remove) { const keep = at; removeWord(data.key, b_.dataset.remove); data.words = data.words.filter(w => w.id !== b_.dataset.remove); putSheet($('nbL'), null); putSheet($('nbR'), null); layout_(); openAt(keep); }
+});
+addEventListener('resize', () => { if (nb.hidden) return; const was = pagesAt(at).filter(Boolean)[0], i = Math.max(0, sheets.indexOf(was)); fitNotebook(); if (sheets.length) openAt(spreadOf(i)); });
+/* while the notebook is open, keys turn its pages and nothing behind it */
 addEventListener('keydown', e => {
   if (nb.hidden) return;
   e.stopPropagation();
-  if (e.key === 'Escape') closeNotebook();
+  if (e.key === 'Escape') return closeNotebook();
+  const dir = e.key === 'ArrowRight' || e.key === 'PageDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'PageUp' ? -1 : 0;
+  if (dir) { e.preventDefault(); flipPage(dir); }
 }, true);
 addEventListener('keydown', e => {
   if ((e.key === 'n' || e.key === 'N') && doc && e.target.tagName !== 'INPUT' && !e.ctrlKey && !e.metaKey && !e.altKey && !app.classList.contains('zen')) openNotebook();
