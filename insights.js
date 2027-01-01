@@ -26,6 +26,24 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 #aiBody{font-size:15px;line-height:1.65}
 #aiChat{margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
 #aiChat:empty{display:none}
+#nbBtn{position:absolute;right:10px;top:142px;z-index:12;background:rgba(20,18,15,.82);display:grid;place-items:center;opacity:.55}
+#nbBtn:hover,#nbBtn:focus-visible{opacity:1}
+#nbBtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#app.zen #nbBtn{display:none!important}
+#nb{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;background:var(--side);color:var(--text)}
+#nb[hidden]{display:none}
+#nb .nh{display:flex;align-items:center;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line)}
+#nb .nh h2{flex:1;min-width:0;margin:0;font:600 18px Fraunces,Georgia,serif;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#nbBody{flex:1;overflow:auto;padding:4px 16px 40px;line-height:1.6;user-select:text}
+#nbBody>*{max-width:720px;margin-left:auto;margin-right:auto}
+#nbBody h3{margin-top:28px;color:var(--accent);font:600 16px Fraunces,Georgia,serif}
+#nbBody article{border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-bottom:10px}
+#nbBody article p{margin:4px 0}
+#nbBody .meta{display:flex;gap:10px;align-items:center;color:var(--muted);font-size:12px}
+#nbBody .meta button{text-decoration:underline;padding:2px 0;color:inherit}
+#nbBody .src{color:var(--muted);font-style:italic;font-size:13px}
+#mean .saved{display:flex;gap:10px;align-items:center;padding:0 14px 10px;color:var(--muted);font-size:12px;flex:none}
+#mean .saved button{text-decoration:underline;color:inherit}
 #aiNotes:empty+#aiChat{margin-top:0;border-top:0;padding-top:0}
 .mk{position:absolute;pointer-events:none;z-index:8;border-bottom:3px solid #8b5cf6;background:rgba(139,92,246,.18);border-radius:2px}
 #mean{position:absolute;z-index:18;display:flex;flex-direction:column;width:min(340px,calc(100% - 20px));background:var(--side);color:var(--text);border:1px solid #8b5cf6;border-radius:12px;box-shadow:0 14px 40px #000a;cursor:auto}
@@ -142,6 +160,39 @@ function saveNote(key, start, note) {
   else write('pagewise.notes.' + key, JSON.stringify({ ...local(key), [start]: note }));
 }
 
+/* ---------- My words: every meaning you look up, kept per book ---------- */
+const wordsRef = key => {
+  const u = CLOUD && window.firebase && firebase.auth().currentUser;
+  return u ? firebase.firestore().collection('users').doc(u.uid).collection('words').doc(key) : null;
+};
+const localWords = key => { try { return JSON.parse(read('pagewise.words.' + key) || '{}'); } catch { return {}; } };
+async function loadWords(key) {
+  const ref = wordsRef(key);
+  let raw = localWords(key);
+  if (ref) { const d = (await ref.get()).data(); raw = (d && d.p) || {}; }
+  return Object.entries(raw).filter(([, v]) => v).map(([id, v]) => ({ id, ...(typeof v === 'string' ? JSON.parse(v) : v) }))
+    .sort((a, b) => a.p - b.p || a.t - b.t);
+}
+function putWord(key, id, value) {            /* value '' means removed */
+  const ref = wordsRef(key);
+  if (ref) ref.set({ p: { [id]: value } }, { merge: true }).catch(() => say('Your saved words could not be synced.'));
+  else write('pagewise.words.' + key, JSON.stringify({ ...localWords(key), [id]: value }));
+}
+async function addWord(key, word) {
+  /* looking the same words up again on the same page updates the old entry */
+  const old = (await loadWords(key).catch(() => [])).find(x => x.p === word.p && x.w.toLowerCase() === word.w.toLowerCase());
+  const id = old ? old.id : 'w' + word.t.toString(36);
+  putWord(key, id, JSON.stringify(word));
+  return id;
+}
+const removeWord = (key, id) => putWord(key, id, '');
+async function allNotes(key) {
+  const ref = cloudRef(key);
+  let raw = local(key);
+  if (ref) { const d = (await ref.get()).data(); raw = (d && d.p) || {}; }
+  return Object.entries(raw).map(([start, v]) => ({ start: +start, note: typeof v === 'string' ? JSON.parse(v) : v })).sort((a, b) => a.start - b.start);
+}
+
 /* ---------- Gemini ---------- */
 /* one model, streamed. `claim` is called with the first words and says whether this model won the race */
 async function streamFrom(model, request, stop, claim, onText) {
@@ -252,8 +303,10 @@ async function sendQuestion(question) {
     const pages = await bookText(d), list = await chapters(d);
     const all = pages.map((t, i) => `[Page ${i + 1}]\n${t}`).join('\n\n');
     if (pages.join('').length < 200) throw new Error('This book has no readable text. Its pages are probably scanned images.');
+    const now = list.filter(c => view(at).some(n => n >= c.start && n <= c.end)).map(c => c.title).join(' and ');
     const contentsList = list.map(c => `${c.title}: pages ${c.start} to ${c.end}`).join('\n');
-    const rules = (scope) => `You are ${AI_NAME}, a friendly reading assistant. The reader has the book "${title}" open at page ${at}.
+    const rules = (scope) => `You are ${AI_NAME}, a friendly reading assistant. The reader has the book "${title}" open at page ${view(at).filter(Boolean).join(' and ')} right now${now ? ', in ' + now : ''}.
+"This page" and "this chapter" mean where the reader is now, even if earlier messages were about another part.
 ${scope}
 Use simple English and keep answers short. Give an example when it helps. Write plain text without Markdown.
 Never say that you do not have the text of a chapter that appears below.
@@ -365,8 +418,10 @@ async function explain(me) {
   me.asked = true;
   if (!me.words.length) { say('No readable text here. This page may be a scanned image.'); return closeMeaning(); }
   if (me.a < 0) return closeMeaning();
-  const chosen = me.words.slice(Math.min(me.a, me.b), Math.max(me.a, me.b) + 1).slice(0, 150).map(w => w.text).join(' ');
-  const d = doc;
+  const first = Math.min(me.a, me.b), lastWord = Math.max(me.a, me.b);
+  const chosen = me.words.slice(first, lastWord + 1).slice(0, 150).map(w => w.text).join(' ');
+  const sentence = sentenceAround(me.words, first, lastWord);
+  const d = doc, bookKey = markKey;
   cardPage = page;
   card = el('div'); card.id = 'mean'; card.setAttribute('role', 'dialog'); card.setAttribute('aria-label', 'Meaning');
   const head = el('div', '', 'mh'), x = el('button', '✕'), answer = el('div', AI_NAME + ' is thinking…', 'ma');
@@ -388,6 +443,12 @@ async function explain(me) {
       contents: [{ role: 'user', parts: [{ text: 'Selected words: ' + chosen }] }]
     }, t => { if (card === mine) answer.textContent = t.replace(/\*\*/g, ''); })).replace(/\*\*/g, '').trim();
     if (card === mine) answer.textContent = text;
+    const id = await addWord(bookKey, { w: chosen, m: text, s: sentence, p: me.n, t: Date.now() });
+    if (card !== mine) return;
+    const line = el('div', '', 'saved'), label = el('span', 'Saved to My words ✓'), remove = el('button', 'Remove');
+    remove.type = 'button';
+    remove.onclick = () => { removeWord(bookKey, id); label.textContent = 'Removed from My words'; remove.remove(); };
+    line.append(label, remove); mine.append(line);
   } catch (e) {
     if (card === mine) answer.textContent = e instanceof TypeError ? 'Could not reach Gemini. Check your internet connection.' : e.message;
   }
@@ -458,7 +519,8 @@ function paint(ch, note) {
     el('h3', 'Write in your notebook'), list(note.notebook),
     ...(note.action ? [el('h3', 'Try this'), el('p', note.action)] : []), copy);
 }
-async function show(ch, again) {
+/* `browsing` means the reader only turned to this chapter, so nothing is sent to Gemini without asking */
+async function show(ch, again, browsing) {
   if (!doc || !cur) return;
   const d = doc, key = markKey, id = key + ':' + ch.start;
   shown = id; $('ai').hidden = false;
@@ -468,8 +530,9 @@ async function show(ch, again) {
   const saved = !again && await loadNote(key, ch.start);
   if (shown !== id) return;
   if (saved) return paint(ch, saved);
+  if (browsing && !pending.has(id)) return body(el('p', 'No notes for this chapter yet (pages ' + ch.start + ' to ' + ch.end + '). They appear when you finish it.'), button('Get notes now', () => show(ch)));
   if (!sessionKey) return body(el('p', 'Paste your Gemini API key below and press Save to get the notes for pages ' + ch.start + ' to ' + ch.end + '.'));
-  body(el('p', 'Reading pages ' + ch.start + ' to ' + ch.end + '…'), el('p', 'Gemini is writing your notes. This can take a little while, so keep reading.'));
+  body(el('p', 'Reading pages ' + ch.start + ' to ' + ch.end + '…'), el('p', AI_NAME + ' is writing your notes. This can take a little while, so keep reading.'));
   if (pending.has(id)) return;
   settings(false);
   pending.add(id);
@@ -484,20 +547,141 @@ async function show(ch, again) {
   } finally { pending.delete(id); }
 }
 let lastAsked = null;
+const chapterAt = (list, at) => list.find(c => at >= c.start && at <= c.end)
+  || { title: 'Pages up to ' + at, start: Math.max(1, at - 9), end: at };   /* no chapters found here */
+let seenPage = 0, finishedAt = 0;
+async function follow() {
+  const d = doc, at = view(page).filter(Boolean)[0], here = page;
+  const ch = chapterAt(await chapters(d), at);
+  /* stay on the chapter you have just finished until the next page turn */
+  if (d !== doc || here !== page || finishedAt === page || $('ai').hidden || shown === markKey + ':' + ch.start) return;
+  lastAsked = ch; show(ch, false, true);
+}
 async function showCurrent() {
   if (!doc) return;
   const d = doc, at = view(page).filter(Boolean)[0];
   $('ai').hidden = false; $('aiTitle').textContent = 'Chapter insights'; openChat(); body(el('p', 'Finding the chapter…'));
   const list = await chapters(d);
   if (d !== doc) return;
-  const ch = list.find(c => at >= c.start && at <= c.end)
-    || { title: 'Pages up to ' + at, start: Math.max(1, at - 9), end: at };   /* no chapters found here */
+  const ch = chapterAt(list, at);
+  seenPage = page; finishedAt = 0;
   lastAsked = ch; show(ch);
 }
 function close() {
   if ($('ai').contains(document.activeElement)) document.activeElement.blur();   /* so arrow keys turn pages again */
   $('ai').hidden = true; shown = null;
 }
+
+/* ---------- My notebook: saved words, highlights and chapter notes of one book ---------- */
+/* the sentence the chosen words sit in */
+function sentenceAround(words, a, b) {
+  const ends = w => /[.!?]["”’')\]]*$/.test(w.text), size = w => w.y1 - w.y0;
+  const joined = (x, y) => y.line - x.line <= 1 && Math.abs(size(x) - size(y)) < size(x) * .25 && y.base - x.base < size(x) * 2;
+  let i = a, j = b;
+  while (i > 0 && a - i < 40 && !ends(words[i - 1]) && joined(words[i - 1], words[i])) i--;
+  while (j < words.length - 1 && j - b < 40 && !ends(words[j]) && joined(words[j], words[j + 1])) j++;
+  return words.slice(i, j + 1).map(w => w.text).join(' ');
+}
+/* highlights are saved as coloured bars, so read the words lying under each bar */
+async function highlightTexts(d) {
+  const out = [];
+  for (const n of Object.keys(marks).map(Number).sort((a, b) => a - b)) {
+    if (!marks[n] || !marks[n].length || n > d.numPages) continue;
+    const words = await wordsOf(d, n);
+    let last = null;
+    for (const k of [...marks[n]].sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0)) {
+      const text = words.filter(w => {
+        const x = (w.x0 + w.x1) / 2, y = (w.y0 + w.y1) / 2;
+        return x >= k.x0 - .004 && x <= k.x1 + .004 && y >= k.y0 - .004 && y <= k.y1 + .004;
+      }).map(w => w.text).join(' ');
+      /* the same colour on the next line is one highlight */
+      if (last && last.c === k.c && last.text && text && k.y0 - last.y1 < (k.y1 - k.y0) * .8) { last.text += ' ' + text; last.y1 = k.y1; }
+      else out.push(last = { n, c: k.c, y1: k.y1, text });
+    }
+  }
+  return out;
+}
+const nb = document.createElement('section');
+nb.id = 'nb'; nb.hidden = true; nb.setAttribute('role', 'dialog'); nb.setAttribute('aria-label', 'My notebook');
+nb.innerHTML = '<div class="nh"><h2 id="nbTitle">My notebook</h2><button class="go" id="nbSave" type="button">Download</button><button class="ic" id="nbClose" type="button" aria-label="Close notebook">✕</button></div><div id="nbBody"></div>';
+document.body.append(nb);
+const nbBtn = el('button', '', 'ic');
+nbBtn.id = 'nbBtn'; nbBtn.type = 'button'; nbBtn.hidden = true;
+nbBtn.title = 'My notebook (N)'; nbBtn.setAttribute('aria-label', 'My notebook');
+nbBtn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 3v18M11.5 8h4M11.5 12h4"/></svg>';
+stage.append(nbBtn);
+let nbRun = 0;
+function closeNotebook() { nbRun++; nb.hidden = true; nbBtn.blur(); }
+const goPage = n => { closeNotebook(); goTo(n); };
+function entry(page_, ...nodes) {
+  const a = el('article'), meta = el('div', '', 'meta'), go = el('button', 'Page ' + page_);
+  go.type = 'button'; go.onclick = () => goPage(page_); meta.append(go); a.append(...nodes, meta);
+  return a;
+}
+async function openNotebook() {
+  if (!doc || !cur) return;
+  closeMeaning();
+  const d = doc, key = markKey, run = ++nbRun, out = $('nbBody');
+  $('nbTitle').textContent = 'My notebook · ' + cur.title;
+  out.replaceChildren(el('p', 'Opening your notebook…')); nb.hidden = false; $('nbSave').disabled = true; $('nbClose').focus();
+  const failed = what => () => { if (run === nbRun) out.append(el('p', 'Could not load your ' + what + '. Check your connection and open the notebook again.')); return null; };
+  const words = await loadWords(key).catch(failed('saved words'));
+  const lights = await highlightTexts(d).catch(failed('highlights'));
+  const notes = await allNotes(key).catch(failed('chapter notes'));
+  const list = await chapters(d).catch(() => []);
+  if (run !== nbRun || d !== doc) return;
+  out.firstChild.remove();
+  const section = (title, items, empty) => {
+    if (!items) return;
+    out.append(el('h3', title + (items.length ? ' (' + items.length + ')' : '')), ...(items.length ? items : [el('p', empty, 'src')]));
+  };
+  section('My words', words && words.map(w => {
+    const a = entry(w.p, el('p', w.w), el('p', w.m), ...(w.s && w.s !== w.w ? [el('p', 'In the book: ' + w.s, 'src')] : []));
+    a.firstChild.style.fontWeight = '600';
+    const remove = el('button', 'Remove'); remove.type = 'button';
+    remove.onclick = () => { removeWord(key, w.id); a.remove(); };
+    a.lastChild.append(remove);
+    return a;
+  }), 'No words yet. Pick the meaning pen and draw over a word.');
+  section('Highlights', lights && lights.map(h => {
+    const a = entry(h.n, el('p', h.text || 'A highlight on a picture or scanned page', h.text ? '' : 'src'));
+    a.style.borderLeft = '4px solid ' + (COLORS[h.c] || '#999');
+    return a;
+  }), 'No highlights yet.');
+  section('Chapter notes', notes && notes.map(({ start, note }) => {
+    const ch = list.find(c => c.start === start);
+    const bullets = items => { const u = el('ul'); (items || []).forEach(t => u.append(el('li', t))); return u; };
+    const a = entry(start, el('p', ch ? ch.title : 'Notes from page ' + start), el('p', note.message || ''), el('p', 'Important insights'), bullets(note.insights),
+      el('p', 'Write in your notebook'), bullets(note.notebook), ...(note.action ? [el('p', 'Try this: ' + note.action)] : []));
+    a.firstChild.style.fontWeight = '600';
+    return a;
+  }), 'No chapter notes yet. They appear after you finish a chapter.');
+  $('nbSave').disabled = false;
+}
+/* a single file that opens in any browser and can be printed or saved as PDF */
+function downloadNotebook() {
+  const copy = $('nbBody').cloneNode(true);
+  copy.querySelectorAll('button').forEach(b => b.replaceWith(/^Page /.test(b.textContent) ? b.textContent : ''));
+  const title = el('h1', $('nbTitle').textContent);
+  const page_ = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title.innerHTML}</title><style>body{font:16px/1.6 Georgia,serif;max-width:720px;margin:32px auto;padding:0 16px;color:#222}h1{font-size:24px}h3{margin-top:32px}article{border:1px solid #ddd;border-radius:8px;padding:10px 14px;margin-bottom:10px;break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}article p{margin:4px 0}.meta,.src{color:#666;font-size:13px}</style></head><body>${title.outerHTML}${copy.innerHTML}</body></html>`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([page_], { type: 'text/html' }));
+  a.download = cur.title.replace(/[^\p{L}\p{N} _-]+/gu, ' ').trim().slice(0, 60) + ' notebook.html';
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+nbBtn.onclick = openNotebook;
+$('nbClose').onclick = closeNotebook;
+$('nbSave').onclick = downloadNotebook;
+/* while the notebook is open, keys must not turn pages behind it */
+addEventListener('keydown', e => {
+  if (nb.hidden) return;
+  e.stopPropagation();
+  if (e.key === 'Escape') closeNotebook();
+}, true);
+addEventListener('keydown', e => {
+  if ((e.key === 'n' || e.key === 'N') && doc && e.target.tagName !== 'INPUT' && !e.ctrlKey && !e.metaKey && !e.altKey && !app.classList.contains('zen')) openNotebook();
+});
 
 /* turning past a chapter's last page */
 const turnDone = settle;
@@ -509,16 +693,17 @@ settle = async function (f, commit) {
   const done = list.find(c => before.includes(c.end) && !after.includes(c.end));
   if (!done || d !== doc) return;
   if (await loadNote(markKey, done.start)) return;   /* already noted: open it from the button */
-  lastAsked = done; show(done);
+  lastAsked = done; finishedAt = page; show(done);
 };
 /* start finding chapters as soon as a book is opened, and tidy up when it changes */
 let known = null;
 const refresh = sync;
 sync = function () {
   refresh();
-  $('aiBtn').hidden = !doc;
+  $('aiBtn').hidden = !doc; nbBtn.hidden = !doc;
   if (card && (doc !== known || page !== cardPage || app.classList.contains('zen'))) closeMeaning();
-  if (doc !== known) { known = doc; close(); closeMeaning(); if (doc) { chapters(doc); bookText(doc).catch(() => {}); } }
+  if (doc === known && page !== seenPage) { seenPage = page; if (finishedAt !== page) finishedAt = 0; if (!$('ai').hidden) follow(); }
+  if (doc !== known) { known = doc; seenPage = finishedAt = 0; close(); closeMeaning(); closeNotebook(); if (doc) { chapters(doc); bookText(doc).catch(() => {}); } }
 };
 
 /* make room for the panel while it is open (the book re-fits itself when its space changes) */
