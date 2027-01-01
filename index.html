@@ -103,7 +103,7 @@ main{position:relative}
 #tools:not(.open){opacity:.55}
 #tools:not(.open):hover{opacity:1}
 #tools:not(.open) button:not(.fold){display:none}
-#bm{position:absolute;right:10px;top:10px;z-index:15;opacity:.55;display:grid;place-items:center;background:rgba(20,18,15,.82)}
+#bm{position:absolute;right:10px;top:54px;z-index:15;opacity:.55;display:grid;place-items:center;background:rgba(20,18,15,.82)}
 #bm:hover,#bm:focus-visible,#bm[aria-pressed=true]{opacity:1}
 #bm svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
 #bm[aria-pressed=true] svg{fill:var(--accent);stroke:var(--accent)}
@@ -113,6 +113,12 @@ main{position:relative}
 #account button{display:block;margin-top:6px;text-decoration:underline;color:var(--text)}
 #book.marking{cursor:crosshair}
 #book.erasing{cursor:cell}
+#zen{position:absolute;right:10px;top:10px;z-index:15;opacity:.55;display:grid;place-items:center;background:rgba(20,18,15,.82)}
+#zen:hover,#zen:focus-visible{opacity:1}
+#zen svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+#app.zen :is(#corner,#tools,#bm,#aiBtn,.arrow,header,footer){display:none!important}
+#app.zen #zen{opacity:.3}
+#app.zen #zen:hover,#app.zen #zen:focus-visible{opacity:1}
 @media(max-height:680px) and (min-width:761px){#tools{gap:1px}#tools button{width:24px;height:24px}}
 @media(max-width:760px){#tools{flex-direction:row;top:auto;bottom:8px;left:50%;transform:translateX(-50%)}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -139,6 +145,7 @@ main{position:relative}
     </header>
     <button class="ic" id="corner" aria-label="Show or hide library">&#9776;</button>
     <div id="stage">
+      <button class="ic" id="zen" type="button" hidden></button>
       <button class="ic" id="bm" title="Bookmark this page (B)" aria-label="Bookmark this page" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg></button>
       <div id="tools" role="toolbar" aria-label="Highlighter" hidden></div>
       <div id="empty">
@@ -389,7 +396,7 @@ function target(dir){
 function layout(onlyIfChanged){
   if(!doc)return;
   const narrow=innerWidth<=760;
-  const aw=stage.clientWidth-(narrow?88:140), ah=stage.clientHeight-10;
+  const aw=stage.clientWidth-(app.classList.contains('zen')?20:narrow?88:140), ah=stage.clientHeight-10;
   const h2=Math.min(ah,aw/(2*ratio)), h1=Math.min(ah,aw/ratio);
   const one=stage.clientWidth<620||h2<h1*.72, high=Math.floor(one?h1:h2);
   if(onlyIfChanged===true&&one===single&&high===H&&Math.floor(high*ratio)===W)return;
@@ -430,7 +437,7 @@ function preload(){
 }
 function sync(){
   const n=doc?doc.numPages:0;
-  syncBookmark();
+  syncBookmark();syncZen();
   $('prev').disabled=target(-1)===null;$('next').disabled=target(1)===null;
   const s=$('slider'),i=$('num');s.disabled=i.disabled=!doc;
   s.max=n||1;s.value=page;i.value=doc?page:'';$('of').textContent='/ '+n;
@@ -750,7 +757,7 @@ const PEN='<svg viewBox="0 0 24 24"><path d="M4 20h6M14 4l6 6-9 9H5v-6z M11 7l6 
   const add=(label,html,t,fn)=>{
     const b=document.createElement('button');b.type='button';b.title=label;b.setAttribute('aria-label',label);b.innerHTML=html;
     if(t!==null){b.dataset.t=t;b.setAttribute('aria-pressed',t==='');}
-    b.onclick=fn||(()=>{setTool(tool===t?null:t||null);if(lastPointer!=='mouse')openTools(false);});
+    b.onclick=fn||(()=>{setTool(tool===t?null:t||null);openTools(false);b.blur();});
     $('tools').append(b);
   };
   /* a small pen icon that opens into the full toolbar while the mouse is over it (or on tap) */
@@ -789,6 +796,23 @@ function toggleBookmark(){
 }
 $('bm').onclick=toggleBookmark;
 
+/* ---------- hide all: nothing but the book and one button to bring the controls back ---------- */
+let zenOn=pref('zen')==='on';
+const EYE='<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF='<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 20L20 4"/></svg>';
+function syncZen(){
+  const b=$('zen'), on=zenOn&&!!doc, label=on?'Show controls (H)':'Hide all controls (H)';
+  b.hidden=!doc;app.classList.toggle('zen',on);
+  if(b.title!==label){b.title=label;b.setAttribute('aria-label',label);b.innerHTML=on?EYE:EYE_OFF;}
+}
+function toggleZen(){
+  if(!doc)return;
+  zenOn=!zenOn;pref('zen',zenOn?'on':'off');
+  if(zenOn){setTool(null);openTools(false);setSide(false);const x=$('aiClose');x&&x.click();}
+  sync();layout(true);
+}
+$('zen').onclick=()=>{toggleZen();$('zen').blur();};
+
 /* ---------- controls ---------- */
 function setSide(open){app.classList.toggle('closed',!open);}
 $('menu').onclick=$('corner').onclick=()=>setSide(app.classList.contains('closed'));
@@ -825,6 +849,7 @@ addEventListener('keydown',e=>{
   if(e.ctrlKey||e.metaKey)return;
   if(e.key==='Escape'){setTool(null);return;}
   if(e.key==='b'||e.key==='B'){toggleBookmark();return;}
+  if(e.key==='h'||e.key==='H'){toggleZen();return;}
   if((e.key==='e'||e.key==='E')&&doc){setTool(tool==='erase'?null:'erase');return;}
   if(e.key==='ArrowRight'||e.key==='PageDown'){e.preventDefault();turn(1);}
   else if(e.key==='ArrowLeft'||e.key==='PageUp'){e.preventDefault();turn(-1);}
