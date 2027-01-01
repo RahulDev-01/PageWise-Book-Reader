@@ -894,6 +894,8 @@ settle = async function (f, commit) {
   if (await loadNote(markKey, done.start)) return;   /* already noted: open it from the button */
   lastAsked = done; finishedAt = page; show(done);
 };
+/* the first pages are drawn before the rest of the book is read */
+const readSoon = d => setTimeout(() => { if (doc === d) { chapters(d); bookText(d).catch(() => {}); } }, 1500);
 /* start finding chapters as soon as a book is opened, and tidy up when it changes */
 let known = null;
 const refresh = sync;
@@ -902,7 +904,7 @@ sync = function () {
   $('aiBtn').hidden = !doc; nbBtn.hidden = !doc;
   if (card && (doc !== known || page !== cardPage || app.classList.contains('zen'))) closeMeaning();
   if (doc === known && page !== seenPage) { seenPage = page; if (finishedAt !== page) finishedAt = 0; if (!$('ai').hidden) follow(); }
-  if (doc !== known) { known = doc; seenPage = finishedAt = 0; close(); closeMeaning(); closeNotebook(); if (doc) { chapters(doc); bookText(doc).catch(() => {}); } }
+  if (doc !== known) { known = doc; seenPage = finishedAt = 0; close(); closeMeaning(); closeNotebook(); if (doc) readSoon(doc); }
 };
 
 /* make room for the panel while it is open (the book re-fits itself when its space changes) */
