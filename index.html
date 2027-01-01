@@ -747,7 +747,7 @@ function setTool(t){
   book.classList.toggle('marking',!!t&&t!=='erase');book.classList.toggle('erasing',t==='erase');
   $('tools').querySelectorAll('[data-t]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===(t||'')));
   const fold=$('tools').querySelector('.fold');
-  if(fold){fold.innerHTML=!t?PEN:t==='erase'?$('tools').querySelector('[data-t=erase]').innerHTML:`<i style="background:${COLORS[t]}"></i>`;}
+  if(fold){fold.innerHTML=!t?PEN:COLORS[t]?`<i style="background:${COLORS[t]}"></i>`:$('tools').querySelector(`[data-t="${t}"]`).innerHTML;}
 }
 let lastPointer='mouse';
 const openTools=open=>$('tools').classList.toggle('open',open);
