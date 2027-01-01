@@ -92,33 +92,63 @@ const localGet = id => db ? tx('files', 'readonly', s => s.get(cacheKey(id))).ca
 
 const meta = b => ({ name: b.name, title: b.title, size: b.size, pages: b.pages, last: b.last, added: b.added, thumb: b.thumb, chunks: b.chunks, bookmarks: b.bookmarks || [] });
 
+/* A new book is saved on this device first, so it opens at once. It is copied to the account
+   in the background, and the copy starts again next time if the site is closed too early. */
+const pending = new Map(), sending = new Set();
+const pendingKey = () => 'pagewise.pending.' + uid;
+const notePending = () => { try { localStorage.setItem(pendingKey(), JSON.stringify(Object.fromEntries([...pending].map(([id, b]) => [id, meta(b)])))); } catch {} };
+function loadPending() {
+  try { for (const [id, b] of Object.entries(JSON.parse(localStorage.getItem(pendingKey()) || '{}'))) pending.set(id, { id, ...b }); } catch {}
+}
+/* a few pieces at a time is much quicker than one after another */
+async function inParallel(count, job) {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, count) }, async () => { while (next < count) await job(next++); }));
+}
+const deleteChunks = (id, count) => { for (let i = 0; i < count; i++) later(bookRef(id).collection('chunks').doc(String(i)).delete()); };
+async function upload(id) {
+  const b = pending.get(id);
+  if (!b || sending.has(id)) return;
+  sending.add(id);
+  try {
+    const file = await localGet(id);
+    if (!file) { pending.delete(id); notePending(); return; }
+    const bytes = new Uint8Array(file.data);
+    await inParallel(b.chunks, async i => {
+      if (pending.has(id)) await bookRef(id).collection('chunks').doc(String(i)).set({ data: firebase.firestore.Blob.fromUint8Array(bytes.slice(i * CHUNK, (i + 1) * CHUNK)) });
+    });
+    if (!pending.has(id)) return deleteChunks(id, b.chunks);     /* removed while it was uploading */
+    await bookRef(id).set(meta(books.find(x => x.id === id) || b));   /* written last, so a half-finished upload never shows up */
+    pending.delete(id); notePending();
+    say(b.title + ' is saved to your account.', 2500);
+  } catch (e) {
+    say(e.code === 'permission-denied' ? 'Upload refused. Publish firestore.rules in the Firebase console.' : 'Not yet saved to your account. It will try again when you reopen the site.', 8000);
+  } finally { sending.delete(id); }
+}
+addEventListener('online', () => pending.forEach((b, id) => upload(id)));
+
 saveNew = async (b, data) => {
   if (!uid) { say('Sign in before adding books.'); throw Object.assign(new Error('signed out'), { handled: true }); }
   if (data.byteLength > LIMIT) { say(b.name + ' is larger than 10 MB, so it cannot be added.', 6000); throw Object.assign(new Error('too big'), { handled: true }); }
-  if (!navigator.onLine) { say('Connect to the internet to add a book.', 6000); throw Object.assign(new Error('offline'), { handled: true }); }
-  const bytes = new Uint8Array(data);
-  b.chunks = Math.ceil(bytes.length / CHUNK); b.bookmarks = [];
-  try {
-    for (let i = 0; i < b.chunks; i++) {
-      say(`Uploading ${b.name}: ${Math.round(i / b.chunks * 100)}%`, 0);
-      await bookRef(b.id).collection('chunks').doc(String(i)).set({ data: firebase.firestore.Blob.fromUint8Array(bytes.slice(i * CHUNK, (i + 1) * CHUNK)) });
-    }
-    await bookRef(b.id).set(meta(b));     /* written last, so a half-finished upload never shows up */
-  } catch (e) {
-    say(e.code === 'permission-denied' ? 'Upload refused. Publish firestore.rules in the Firebase console.' : 'Upload failed: ' + (e.code || e.message), 8000);
-    throw Object.assign(e, { handled: true });
+  b.chunks = Math.ceil(data.byteLength / CHUNK); b.bookmarks = [];
+  const kept = db ? await tx('files', 'readwrite', s => s.put({ id: cacheKey(b.id), data })).then(() => true, () => false) : false;
+  if (!kept) {
+    say('This browser could not keep a copy of the book. Free some space and try again.', 8000);
+    throw Object.assign(new Error('no local storage'), { handled: true });
   }
-  await localPut(b.id, data);
+  pending.set(b.id, b); notePending();
+  setTimeout(() => upload(b.id), 1500);        /* let the book appear first */
 };
 getFile = async id => {
   const hit = await localGet(id);
   if (hit) return hit;
   const b = books.find(x => x.id === id), parts = [];
-  for (let i = 0; i < b.chunks; i++) {
-    say(`Downloading ${b.title}: ${Math.round(i / b.chunks * 100)}%`, 0);
+  let done = 0;
+  await inParallel(b.chunks, async i => {
     const part = await bookRef(id).collection('chunks').doc(String(i)).get();
-    parts.push(part.data().data.toUint8Array());
-  }
+    parts[i] = part.data().data.toUint8Array();
+    say(`Downloading ${b.title}: ${Math.round(++done / b.chunks * 100)}%`, 0);
+  });
   const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   parts.reduce((at, p) => (all.set(p, at), at + p.length), 0);
   await localPut(id, all.buffer);
@@ -126,10 +156,13 @@ getFile = async id => {
 };
 /* Firestore queues writes while offline, so these are not awaited */
 const later = p => { p.catch(() => say('Could not sync your last change.', 5000)); return Promise.resolve(); };
-putMeta = b => later(bookRef(b.id).update({ last: b.last }));
-saveBookmarks = b => later(bookRef(b.id).update({ bookmarks: b.bookmarks }));
+/* a book still uploading has no record yet; the latest page and bookmarks are written with it */
+const change = (b, fields) => pending.has(b.id) ? (notePending(), Promise.resolve()) : later(bookRef(b.id).update(fields));
+putMeta = b => change(b, { last: b.last });
+saveBookmarks = b => change(b, { bookmarks: b.bookmarks });
 removeBook = async id => {
   const b = books.find(x => x.id === id);
+  pending.delete(id); notePending();
   later(bookRef(id).delete());
   for (let i = 0; i < (b ? b.chunks : 0); i++) later(bookRef(id).collection('chunks').doc(String(i)).delete());
   if (db) await tx('files', 'readwrite', s => s.delete(cacheKey(id))).catch(() => {});
@@ -161,6 +194,8 @@ function showAccount(user) {
   const who = document.createElement('span'); who.textContent = text; box.append(who);
   const out = document.createElement('button'); out.textContent = 'Sign out';
   out.onclick = async () => {
+    if (pending.size && !confirm('A book is still being saved to your account. If you sign out now, you will have to add it again. Sign out?')) return;
+    pending.clear(); notePending();
     /* leave no copies of this user's books on a shared computer */
     if (db) await tx('files', 'readwrite', s => s.delete(IDBKeyRange.bound(uid + ':', uid + ':\uffff'))).catch(() => {});
     try { localStorage.removeItem('pagewise.gemini'); } catch {}
@@ -197,8 +232,10 @@ auth.onAuthStateChanged(async user => {
   $('auth').hidden = true; showAccount(user);
   $('note').textContent = 'Your books sync to your account.';
   let opened = false, offered = false;
+  loadPending(); pending.forEach((b, id) => upload(id));
   home().collection('books').onSnapshot(snap => {
     books = snap.docs.map(d => Object.assign(books.find(b => b.id === d.id) || { id: d.id }, d.data()));
+    pending.forEach((b, id) => { if (!books.some(x => x.id === id)) books.push(b); });
     if (cur && !books.some(b => b.id === cur.id)) closeBook();
     renderList(); syncBookmark();
     if (!opened && books.length && !cur) {
