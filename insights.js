@@ -1,6 +1,6 @@
 /* Chapter insights with Google Gemini. When you turn past the last page of a chapter,
    the chapter's text is sent to Gemini and the key ideas and notebook notes are shown.
-   The API key is typed into the panel and kept only in this browser, never in the code. */
+   Requests go through this website's own server (api/gemini.js), which holds the API key. */
 (() => {
 'use strict';
 /* All of these are asked at the same time, and whichever starts answering first is used. */
@@ -9,10 +9,10 @@ const FIRST_WAIT = 25000, IDLE_WAIT = 30000;
 const MAX_CHARS = 200000;
 const AI_NAME = 'AskBook AI';           /* change this to rename your reading assistant */
 const BOOK_CHARS = 900000;        /* how much of the book is sent with a chat question */
-const KEY = 'pagewise.gemini', AUTO = 'pagewise.autoInsights';
+const AUTO = 'pagewise.autoInsights';
 const read = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
 const write = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} };
-let sessionKey = read(KEY);
+try { localStorage.removeItem('pagewise.gemini'); } catch {}   /* keys saved by older versions */
 
 document.head.insertAdjacentHTML('beforeend', `<style>
 #aiBtn{position:absolute;right:10px;top:98px;z-index:15;opacity:.55;background:rgba(20,18,15,.82)}
@@ -82,9 +82,8 @@ document.body.insertAdjacentHTML('beforeend', `<aside id="ai" aria-label="Chapte
 <div id="aiBody" aria-live="polite"><div id="aiNotes"></div><div id="aiChat"></div></div>
 <form id="aiAsk" hidden><input id="aiQ" autocomplete="off" maxlength="2000" placeholder="Ask ${AI_NAME} anything about this book" aria-label="Ask about this book"><button class="go" id="aiSend" type="submit">Ask</button></form>
 <div class="foot">
-<button type="button" id="aiMore" aria-expanded="false">⚙ Key and settings</button>
+<button type="button" id="aiMore" aria-expanded="false">⚙ Settings</button>
 <div id="aiSettings">
-<div id="aiKeyRow"><input id="aiKey" type="password" autocomplete="off" placeholder="Paste your Gemini API key" aria-label="Gemini API key"><button class="go" id="aiSave" type="button">Save</button></div>
 <label><input type="checkbox" id="aiAuto"> Show automatically when I finish a chapter</label>
 <span>Your key stays in this browser. The chapter's text is sent to Google to create the notes.</span>
 </div></div></aside>`);
@@ -202,15 +201,17 @@ async function streamFrom(model, request, stop, claim, onText) {
   try {
     const body = /lite/.test(model) ? request
       : { ...request, generationConfig: { ...request.generationConfig, thinkingConfig: { thinkingLevel: 'low' } } };
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`, {
+    const res = await fetch(`api/gemini?model=${model}`, {
       method: 'POST', signal: stop.signal,
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': sessionKey },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       const why = (data.error && data.error.message) || res.statusText;
-      throw Object.assign(new Error(res.status === 429 ? 'Your Gemini usage limit is reached. Try again later.'
+      throw Object.assign(new Error(data.error && data.error.ours ? why
+        : res.status === 429 ? 'The Gemini usage limit is reached. Try again later.'
+        : res.status === 404 && !data.error ? AI_NAME + "'s server was not found. The api folder must be deployed on Vercel."
         : /api key/i.test(why) || res.status === 401 || res.status === 403 ? 'Gemini rejected the API key: ' + why
         : 'Gemini error ' + res.status + ': ' + why), { status: res.status });
     }
@@ -296,7 +297,6 @@ function openChat() {
 async function sendQuestion(question) {
   const d = doc, key = markKey, at = page, title = cur.title, talk = talks.get(key);
   const here = () => markKey === key;
-  if (!sessionKey) { bubble('a', 'Add your Gemini API key under Key and settings first.'); settings(true); return; }
   talk.busy = true; $('aiSend').disabled = true; $('aiQ').value = '';
   const asked = bubble('q', question), waiting = bubble('a', AI_NAME + ' is thinking…');
   talk.box.push(asked, waiting);
@@ -346,6 +346,12 @@ BOOK TEXT:
     talk.busy = false;
     if (here()) $('aiSend').disabled = false;
   }
+}
+
+/* summary and study notes for any chapter text, returned as one string (uses api/gemini.js) */
+async function generateChapterInsights(chapterText) {
+  const prompt = `Summarize the key ideas and take concise study notes from this chapter:\n\n${chapterText}`;
+  return gemini({ contents: [{ role: 'user', parts: [{ text: prompt }] }] });
 }
 
 /* ---------- meaning pen: draw over words, and a small card on the page explains them ---------- */
@@ -433,11 +439,6 @@ async function explain(me) {
   stage.append(card);
   placeCard();
   const mine = card;
-  if (!sessionKey) {
-    answer.textContent = 'Add your Gemini API key first.\n';
-    answer.append(button('Add key', () => { closeMeaning(); showCurrent(); settings(true); }));
-    return;
-  }
   try {
     const around = (await Promise.all([me.n - 1, me.n].filter(n => n > 0).map(n => pageText(d, n)))).join('\n').slice(-7000);
     const text = (await gemini({
@@ -533,7 +534,6 @@ async function show(ch, again, browsing) {
   if (shown !== id) return;
   if (saved) return paint(ch, saved);
   if (browsing && !pending.has(id)) return body(el('p', 'No notes for this chapter yet (pages ' + ch.start + ' to ' + ch.end + '). They appear when you finish it.'), button('Get notes now', () => show(ch)));
-  if (!sessionKey) return body(el('p', 'Paste your Gemini API key below and press Save to get the notes for pages ' + ch.start + ' to ' + ch.end + '.'));
   body(el('p', 'Reading pages ' + ch.start + ' to ' + ch.end + '…'), el('p', AI_NAME + ' is writing your notes. This can take a little while, so keep reading.'));
   if (pending.has(id)) return;
   settings(false);
@@ -915,21 +915,12 @@ $('aiAsk').onsubmit = e => {
 /* the key box is only in the way once a key is saved, so it folds away */
 const settings = open => { $('aiSettings').hidden = !open; $('aiMore').setAttribute('aria-expanded', open); };
 $('aiMore').onclick = () => settings($('aiSettings').hidden);
-settings(!sessionKey);
+settings(false);
 
 $('aiBtn').onclick = () => $('ai').hidden ? showCurrent() : close();
 $('aiClose').onclick = close;
 $('aiAuto').checked = read(AUTO) !== 'off';
 $('aiAuto').onchange = e => write(AUTO, e.target.checked ? '' : 'off');
-const keyState = () => { $('aiKey').value = ''; $('aiKey').placeholder = sessionKey ? 'Key saved. Paste a new one to replace it' : 'Paste your Gemini API key'; $('aiSave').textContent = sessionKey ? 'Remove' : 'Save'; };
-$('aiKey').oninput = () => $('aiSave').textContent = $('aiKey').value || !sessionKey ? 'Save' : 'Remove';
-$('aiSave').onclick = () => {
-  const v = $('aiKey').value.trim();
-  if (!v && !sessionKey) return;
-  sessionKey = v; write(KEY, v); keyState();
-  settings(!v);
-  if (v && lastAsked) show(lastAsked);
-};
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return;
   if ((e.key === 'm' || e.key === 'M') && doc && !app.classList.contains('zen')) setTool(tool === 'meaning' ? null : 'meaning');
