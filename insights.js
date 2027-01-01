@@ -3,8 +3,9 @@
    The API key is typed into the panel and kept only in this browser, never in the code. */
 (() => {
 'use strict';
-const MODEL = 'gemini-flash-latest';          /* Google's alias for its current Flash model */
-const BACKUP = 'gemini-flash-lite-latest';  /* used when the main model is overloaded */
+/* All of these are asked at the same time, and whichever starts answering first is used. */
+const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-latest'];
+const FIRST_WAIT = 25000, IDLE_WAIT = 30000;
 const MAX_CHARS = 200000;
 const KEY = 'pagewise.gemini', AUTO = 'pagewise.autoInsights';
 const read = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
@@ -12,7 +13,7 @@ const write = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.re
 let sessionKey = read(KEY);
 
 document.head.insertAdjacentHTML('beforeend', `<style>
-#aiBtn{position:absolute;right:10px;top:54px;z-index:15;opacity:.55;background:rgba(20,18,15,.82)}
+#aiBtn{position:absolute;right:10px;top:98px;z-index:15;opacity:.55;background:rgba(20,18,15,.82)}
 #aiBtn:hover,#aiBtn:focus-visible{opacity:1}
 #ai{position:fixed;top:0;bottom:0;right:0;width:var(--aiw);z-index:40;background:var(--side);border-left:1px solid var(--line);display:flex;flex-direction:column}
 :root{--aiw:clamp(300px,23vw,400px)}
@@ -132,40 +133,85 @@ function saveNote(key, start, note) {
 }
 
 /* ---------- Gemini ---------- */
-/* Google answers 500/503 when a model is overloaded: wait and retry, then try the lighter model */
-async function gemini(request) {
-  for (const [model, pause] of [[MODEL, 0], [MODEL, 2000], [BACKUP, 1000], [BACKUP, 4000]]) {
-    if (pause) await new Promise(r => setTimeout(r, pause));
-    try { return await callGemini(model, request); }
-    catch (e) { if (!e.busy) throw e; }
-  }
-  throw new Error('Gemini is busy right now. Wait a minute and try again.');
-}
-async function callGemini(model, request) {
-  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 90000);
-  let res, data;
+/* one model, streamed. `claim` is called with the first words and says whether this model won the race */
+async function streamFrom(model, request, stop, claim, onText) {
+  let timer = setTimeout(() => stop.abort(), FIRST_WAIT), answer = '';
   try {
-    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    const body = /lite/.test(model) ? request
+      : { ...request, generationConfig: { ...request.generationConfig, thinkingConfig: { thinkingLevel: 'low' } } };
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`, {
       method: 'POST', signal: stop.signal,
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': sessionKey },
-      body: JSON.stringify(request)
+      body: JSON.stringify(body)
     });
-    data = await res.json().catch(() => ({}));
-  } catch (e) { throw e.name === 'AbortError' ? new Error('Gemini took too long to answer.') : e; }
-  finally { clearTimeout(timer); }
-  if (!res.ok) {
-    const why = (data.error && data.error.message) || res.statusText;
-    if ([500, 502, 503, 504].includes(res.status)) throw Object.assign(new Error(why), { busy: true });
-    throw new Error(res.status === 429 ? 'Your Gemini usage limit is reached. Try again later.'
-      : /api key/i.test(why) || res.status === 401 || res.status === 403 ? 'Gemini rejected the API key: ' + why
-      : 'Gemini error ' + res.status + ': ' + why);
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const why = (data.error && data.error.message) || res.statusText;
+      throw Object.assign(new Error(res.status === 429 ? 'Your Gemini usage limit is reached. Try again later.'
+        : /api key/i.test(why) || res.status === 401 || res.status === 403 ? 'Gemini rejected the API key: ' + why
+        : 'Gemini error ' + res.status + ': ' + why), { status: res.status });
+    }
+    const reader = res.body.getReader(), decoder = new TextDecoder();
+    let buffer = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n'); buffer = lines.pop();
+      let more = '';
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const data = JSON.parse(line.slice(5));
+        more += ((data.candidates?.[0]?.content?.parts) || []).filter(p => !p.thought).map(p => p.text || '').join('');
+      }
+      if (more) {
+        if (!claim()) throw new Error('slower');
+        clearTimeout(timer); timer = setTimeout(() => stop.abort(), IDLE_WAIT);
+        answer += more;
+        if (onText) onText(answer);
+      }
+      if (done) break;
+    }
+    if (!answer) throw new Error('Gemini returned no answer.');
+    return answer;
+  } catch (e) {
+    if (e.name === 'AbortError') throw Object.assign(new Error('Gemini took too long to answer.'), { slow: true });
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+function race(request, onText) {
+  const stops = MODELS.map(() => new AbortController());
+  let winner = -1;
+  return Promise.any(MODELS.map((model, i) => streamFrom(model, request, stops[i], () => {
+    if (winner < 0) { winner = i; stops.forEach((s, j) => j !== i && s.abort()); }
+    return winner === i;
+  }, onText).catch(e => { throw Object.assign(e, { won: winner === i }); })));
+}
+const busy = e => e.slow || [500, 502, 503, 504].includes(e.status);
+async function gemini(request, onText) {
+  for (let round = 0; ; round++) {
+    try { return await race(request, onText); }
+    catch (all) {
+      const errors = all.errors || [all];
+      const real = errors.find(e => e.won)
+        || errors.find(e => /API key/.test(e.message)) || errors.find(e => e.status === 429)
+        || errors.find(e => !busy(e) && e.status !== 404) || errors[0];
+      if (!busy(real)) throw real;
+      if (round) throw new Error('Gemini is busy right now. Wait a minute and try again.');
+      await new Promise(r => setTimeout(r, 1500));
+    }
   }
-  const answer = ((data.candidates?.[0]?.content?.parts) || []).filter(p => !p.thought).map(p => p.text || '').join('');
-  if (!answer) throw new Error('Gemini returned no answer.');
-  return answer;
 }
 
 /* ---------- questions about the chapter ---------- */
+const texts = new Map();
+async function chatText(d, ch, id) {
+  if (!texts.has(id)) {
+    const t = await textOf(d, ch);
+    /* a shorter request is answered faster: for a very long chapter keep its opening and ending */
+    texts.set(id, t.length > 60000 ? t.slice(0, 40000) + '\n[...]\n' + t.slice(-20000) : t);
+  }
+  return texts.get(id);
+}
 const talks = new Map();      /* per chapter, kept until the page is closed */
 let chapter = null;           /* the chapter whose notes are on screen */
 function bubble(cls, text) {
@@ -186,7 +232,7 @@ async function sendQuestion(question) {
   bubble('q', question);
   const waiting = bubble('a', 'Thinking…'); waiting.scrollIntoView({ block: 'nearest' });
   try {
-    const text = await textOf(d, ch);
+    const text = await chatText(d, ch, id);
     const system = `You help a reader understand a book. Answer their question about the chapter "${ch.title}".
 Use simple English and keep it short. Give an example when it helps. If they ask the meaning of a word or line, explain it as it is used in this chapter.
 If the answer is not in the chapter, say so, then answer from general knowledge. Write plain text without Markdown.
@@ -198,10 +244,16 @@ ${JSON.stringify(note)}
 CHAPTER TEXT:
 ${text}`;
     const turns = [...talk.turns.slice(-12), { role: 'user', text: question }];
-    const answer = (await gemini({ systemInstruction: { parts: [{ text: system }] }, contents: turns.map(t => ({ role: t.role, parts: [{ text: t.text }] })) }))
+    let started = false;
+    const live = t => {
+      if (!waiting.isConnected) return;
+      waiting.textContent = t.replace(/\*\*/g, '');
+      if (!started) { started = true; waiting.previousSibling.scrollIntoView({ block: 'start' }); }
+    };
+    const answer = (await gemini({ systemInstruction: { parts: [{ text: system }] }, contents: turns.map(t => ({ role: t.role, parts: [{ text: t.text }] })) }, live))
       .replace(/\*\*/g, '').trim();
     talk.turns.push({ role: 'user', text: question }, { role: 'model', text: answer });
-    if (chapter.id === id && waiting.isConnected) { waiting.textContent = answer; waiting.previousSibling.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+    if (chapter.id === id && waiting.isConnected) { waiting.textContent = answer; }
     else if (chapter.id === id && shown === id) paint(ch, note);
   } catch (e) {
     if (waiting.isConnected) {
@@ -302,7 +354,7 @@ const turnDone = settle;
 settle = async function (f, commit) {
   const d = doc, before = view(f.from).filter(Boolean), after = view(f.to).filter(Boolean);
   await turnDone(f, commit);
-  if (!commit || f.to <= f.from || read(AUTO) === 'off') return;
+  if (!commit || f.to <= f.from || read(AUTO) === 'off' || app.classList.contains('zen')) return;
   const list = await chapters(d);
   const done = list.find(c => before.includes(c.end) && !after.includes(c.end));
   if (!done || d !== doc) return;
