@@ -30,10 +30,10 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 #nbBtn:hover,#nbBtn:focus-visible{opacity:1}
 #nbBtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 #app.zen #nbBtn{display:none!important}
-#nb{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;background:radial-gradient(circle at 50% 40%,#3a3027,#17130f 75%);color:var(--text)}
+#nb{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;background:#1a1917;color:var(--text)}
 #nb[hidden]{display:none}
 #nb .nh{display:flex;align-items:center;gap:8px;padding:8px 14px}
-#nb .nh h2{flex:1;min-width:0;margin:0;font:600 17px Fraunces,Georgia,serif;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#nb .nh h2{flex:1;min-width:0;margin:0;font:500 14px Inter,system-ui,sans-serif;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #nbDesk{flex:1;position:relative;overflow:hidden;touch-action:none}
 #nbScale{position:absolute;left:50%;top:50%}
 #nbBook{position:relative;width:100%;height:100%;perspective:2600px;transition:transform .6s ease;user-select:none}
@@ -42,7 +42,7 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 #nbBook .leaf{position:absolute;top:0;height:100%;z-index:3;transform-style:preserve-3d;pointer-events:none}
 #nbPrev,#nbNext{position:absolute;top:50%;margin-top:-23px;width:46px;height:46px;border-radius:50%;background:rgba(20,18,15,.85);border:1px solid var(--line);font-size:24px;z-index:5}
 #nbPrev{left:10px}#nbNext{right:10px}#nbPrev:disabled,#nbNext:disabled{opacity:.2}
-#nbCount{text-align:center;padding:0 0 8px;color:var(--muted);font-size:12px}
+#nbCount{flex:none;height:28px;line-height:20px;text-align:center;padding:0 0 8px;color:var(--muted);font-size:12px}
 @media(max-width:700px){#nbPrev,#nbNext{top:auto;bottom:4px}}
 #mean .saved{display:flex;gap:10px;align-items:center;padding:0 14px 10px;color:var(--muted);font-size:12px;flex:none}
 #mean .saved button{text-decoration:underline;color:inherit}
@@ -606,34 +606,35 @@ async function highlightTexts(d) {
 /* the look of a notebook page: used on screen and in the downloaded file */
 const PW = 460, PH = 672, STRIPS = 14;
 const PAGE_CSS = `
-.np{position:relative;width:${PW}px;height:${PH}px;overflow:hidden;box-sizing:border-box;color:#27313f;text-align:left;
- font:16px/28px Kalam,'Segoe Print','Comic Sans MS',cursive;
- background:linear-gradient(90deg,transparent 46px,#e8909099 46px,#e8909099 48px,transparent 48px),repeating-linear-gradient(transparent 0 27px,#9fbbd877 27px 28px) 0 16px/100% 560px no-repeat,#fffaf0;
- -webkit-print-color-adjust:exact;print-color-adjust:exact}
-.np.l{box-shadow:inset -22px 0 24px -20px #0006}.np.r{box-shadow:inset 22px 0 24px -20px #0006}
-.np .in{position:absolute;left:60px;right:22px;top:44px;height:560px;overflow:hidden;display:flow-root}
+.np{position:relative;width:${PW}px;height:${PH}px;overflow:hidden;box-sizing:border-box;color:#26231f;text-align:left;
+ font:15px/26px Literata,Georgia,'Times New Roman',serif;font-optical-sizing:auto;text-rendering:optimizeLegibility;
+ background:#fbf9f4;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.np.l{box-shadow:inset -26px 0 28px -24px #0005}.np.r{box-shadow:inset 26px 0 28px -24px #0005}
+.np .in{position:absolute;left:48px;right:48px;top:52px;height:546px;overflow:hidden;display:flow-root}
 .np .in>*{margin:0;overflow-wrap:anywhere}
-.np .num{position:absolute;bottom:18px;left:0;right:0;text-align:center;color:#9a8870;font-size:13px}
-.np h3{font:600 23px/56px Fraunces,Georgia,serif;color:#b4472e;border:0}
-.np .word{color:#6d3fd0;font-weight:700;font-size:19px}
-.np .mean{color:#1d4f91}
-.np .quote{color:#8a6a4a;font-style:italic;font-size:14px}
-.np .chap{color:#0f7a6c;font:600 18px/28px Fraunces,Georgia,serif}
-.np .label{color:#b4472e;font-weight:700}
-.np .tip{color:#2f7d32;padding-left:16px;text-indent:-14px}
-.np .write{color:#1d4f91;padding-left:16px;text-indent:-14px}
-.np .try{color:#8a2f8f}
-.np .none{color:#9a8870}
-.np .hl mark{color:#1f1a14;padding:1px 3px;border-radius:3px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
-.np .foot{display:flex;gap:14px;height:28px;font-size:13px;color:#9a8870;margin-bottom:28px}
-.np .foot button{font:inherit;color:inherit;background:none;border:0;padding:0;text-decoration:underline;cursor:pointer}
-.np.cover{background:linear-gradient(90deg,#0004 0,#0000 26px),linear-gradient(135deg,#7a2f2a,#4a1a1d);color:#f6e7c4;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:36px;text-align:center}
-.np.cover .frame{position:absolute;inset:18px;border:2px solid #d9a441;border-radius:6px;pointer-events:none}
-.np.cover h1{font:600 30px/40px Fraunces,Georgia,serif;margin:0 0 6px;color:#f1c86a}
-.np.cover p{margin:0 0 30px;font-size:17px;max-height:84px;overflow:hidden}
-.np.cover button{display:block;width:240px;font:inherit;line-height:38px;color:inherit;background:#0003;border:1px solid #d9a44188;border-radius:8px;margin-top:10px;cursor:pointer}`;
+.np .num{position:absolute;bottom:26px;left:0;right:0;text-align:center;color:#99928a;font:500 11px/16px Inter,system-ui,sans-serif}
+.np h3{font:600 22px/30px Literata,Georgia,serif;color:#1c1a17;border-bottom:1px solid #ddd6c9;padding-bottom:13px;margin-bottom:26px}
+.np .word{font:600 17px/26px Literata,Georgia,serif;color:#33418f;margin-bottom:2px}
+.np .mean{color:#26231f}
+.np .quote{color:#6d665d;font-style:italic;font-size:13.5px;line-height:22px;border-left:2px solid #d9d1c2;padding-left:12px;margin-top:8px}
+.np .chap{font:600 17px/26px Literata,Georgia,serif;color:#33418f;margin-bottom:8px}
+.np .label{font:600 12px/26px Inter,system-ui,sans-serif;color:#8a5a2b;margin-top:10px}
+.np .item{padding-left:18px;text-indent:-12px}
+.np .try{margin-top:10px}
+.np .none{color:#8b847a}
+.np .hl mark{color:inherit;padding:2px 2px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.np .foot{display:flex;gap:18px;font:500 12px/20px Inter,system-ui,sans-serif;color:#8b847a;padding-top:6px;margin-bottom:26px}
+.np .foot button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+.np .foot button:hover{color:#33418f;text-decoration:underline}
+.np.cover{background:linear-gradient(90deg,#0000 0,#0000 22px,#0006 23px,#fff1 25px,#0000 27px),#1f2a3a;color:#f3eee4;display:flex;flex-direction:column;padding:72px 52px 52px 66px}
+.np.cover .kicker{margin:0 0 14px;font:500 13px/20px Inter,system-ui,sans-serif;color:#b9a77f}
+.np.cover h1{margin:0;font:600 30px/40px Literata,Georgia,serif;color:#f7f2e8;max-height:160px;overflow:hidden;overflow-wrap:anywhere}
+.np.cover .contents{margin-top:auto}
+.np.cover .toc{display:flex;justify-content:space-between;width:100%;box-sizing:border-box;margin:0;padding:14px 0;border:0;border-top:1px solid #ffffff22;background:none;color:inherit;font:500 14px/20px Inter,system-ui,sans-serif;text-align:left}
+.np.cover button.toc{cursor:pointer}.np.cover button.toc:hover{color:#e6cf97}
+.np.cover .toc span:last-child{color:#9aa3b2;font-variant-numeric:tabular-nums}`;
 const nbStyle = document.createElement('style'); nbStyle.textContent = PAGE_CSS; document.head.append(nbStyle);
-const FONT = 'https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&display=swap';
+const FONT = 'https://fonts.googleapis.com/css2?family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&family=Inter:wght@400;500;600&display=swap';
 const nbFont = document.createElement('link'); nbFont.rel = 'stylesheet'; nbFont.href = FONT; document.head.append(nbFont);
 
 const nb = document.createElement('section');
@@ -691,7 +692,8 @@ function layout_() {
   const { words, lights, notes, list, title } = data;
   sheets.forEach(p => p.remove()); sheets = []; sections = {};
   const cover = el('div', '', 'np cover');
-  cover.append(el('div', '', 'frame'), el('h1', 'My notebook'), el('p', title));
+  const contents = el('div', '', 'contents');
+  cover.append(el('p', 'My notebook', 'kicker'), el('h1', title), contents);
   sheets.push(cover);
   const section = (key, name, items, empty) => {
     let box = sheet();
@@ -713,21 +715,24 @@ function layout_() {
       }
     }
   };
-  section('words', 'My words', words && words.map(w => [el('p', w.w, 'word'), el('p', w.m, 'mean'), ...(w.s && w.s !== w.w ? [el('p', '“' + w.s + '”', 'quote')] : []), foot(w.p, w.id)]),
+  section('words', 'My words', words && words.map(w => [el('p', w.w, 'word'), el('p', w.m, 'mean'), ...(w.s && w.s !== w.w ? [el('p', w.s, 'quote')] : []), foot(w.p, w.id)]),
     'No words yet. Pick the meaning pen and draw over a word.');
   section('lights', 'Highlights', lights && lights.map(h => {
     if (!h.text) return [el('p', 'A highlight on a picture or scanned page', 'none'), foot(h.n)];
-    const p = el('p', '', 'hl'), m = el('mark', h.text); m.style.background = COLORS[h.c] || '#ffe066'; p.append(m);
+    const p = el('p', '', 'hl'), m = el('mark', h.text); m.style.background = (COLORS[h.c] || '#ffe34d') + '80';     /* half strength, so the text stays easy to read */ p.append(m);
     return [p, foot(h.n)];
   }), 'No highlights yet.');
   section('notes', 'Chapter notes', notes && notes.map(({ start, note }) => {
     const ch = list.find(c => c.start === start);
     return [el('p', ch ? ch.title : 'Notes from page ' + start, 'chap'), el('p', note.message || '', 'mean'),
-      el('p', 'Important insights', 'label'), ...(note.insights || []).map(t => el('p', '★ ' + t, 'tip')),
-      el('p', 'Write in your notebook', 'label'), ...(note.notebook || []).map(t => el('p', '✎ ' + t, 'write')),
+      el('p', 'Important insights', 'label'), ...(note.insights || []).map(t => el('p', '• ' + t, 'item')),
+      el('p', 'Write in your notebook', 'label'), ...(note.notebook || []).map(t => el('p', '• ' + t, 'item')),
       ...(note.action ? [el('p', 'Try this: ' + note.action, 'try')] : []), foot(start)];
   }), 'No chapter notes yet. They appear after you finish a chapter.');
-  for (const s_ of Object.values(sections)) { const b_ = el('button', s_.name); b_.type = 'button'; b_.dataset.jump = s_.sheet; cover.append(b_); }
+  for (const s_ of Object.values(sections)) {
+    const b_ = el('button', '', 'toc'); b_.type = 'button'; b_.dataset.jump = s_.sheet;
+    b_.append(el('span', s_.name), el('span', String(s_.sheet))); contents.append(b_);
+  }
   sheets.forEach((p, i) => { p.removeAttribute('style'); p.remove(); p.classList.add(i % 2 ? 'l' : 'r'); });
 }
 
@@ -774,14 +779,14 @@ function buildTurn(front, back, dir, left) {
     const [f, fs] = side(front, 'f', x), [b_, bs] = side(back, 'b', PW - sw - x);
     strip.append(f, b_); parent.append(strip); parent = strip; strips.push({ strip, fs, bs });
   }
-  return { root, strips };
+  return { root, strips, dir };
 }
 function bendTo(t) {
   const { strips, dir } = leaf, base = 180 * t, step = 38 * Math.sin(Math.PI * t) / (STRIPS - 1);
   strips.forEach((o, i) => {
     o.strip.style.transform = i === 0 ? `translateZ(1px) rotateY(${-dir * base}deg)` : `rotateY(${dir * step}deg)`;
     const dim = Math.sin(Math.max(0, Math.min(Math.PI, (base - step * i) * Math.PI / 180)));
-    o.fs.style.opacity = (dim * .25).toFixed(3); o.bs.style.opacity = (dim * .2).toFixed(3);
+    o.fs.style.opacity = (dim * .32).toFixed(3); o.bs.style.opacity = (dim * .24).toFixed(3);
   });
   const c = Math.cos(Math.PI * t), side = c > 0 ? dir : -dir, width = PW * Math.min(1, Math.abs(c) + .18), cast_ = $('nbCast');
   if (one && side < 0) { cast_.style.opacity = 0; return; }
@@ -791,7 +796,6 @@ function bendTo(t) {
 function flipPage(dir) {
   const to = at + dir;
   if (leaf || to < 0 || to > lastAt() || !sheets.length) return;
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return openAt(to);
   const a = pagesAt(at), b_ = pagesAt(to), back_ = one && dir < 0;
   if (one) { leaf = buildTurn(back_ ? b_[1] : a[1], null, 1, 0); putSheet($('nbR'), back_ ? a[1] : b_[1]); }
   else if (dir > 0) { leaf = buildTurn(a[1], b_[0], 1, PW); putSheet($('nbL'), a[0]); putSheet($('nbR'), b_[1]); }
@@ -800,7 +804,7 @@ function flipPage(dir) {
   $('nbBook').append(mine.root); bendTo(back_ ? 1 : 0); shiftFor(to);
   const tick = now => {
     if (leaf !== mine) return;
-    const k = Math.min(1, (now - t0) / 850), e = .5 - Math.cos(Math.PI * k) / 2;
+    const k = Math.min(1, (now - t0) / 950), e = .5 - Math.cos(Math.PI * k) / 2;
     bendTo(back_ ? 1 - e : e);
     k < 1 ? requestAnimationFrame(tick) : openAt(to);
   };
@@ -820,17 +824,20 @@ async function openNotebook() {
   const lights = await highlightTexts(d).catch(none);
   const notes = await allNotes(key).catch(none);
   const list = await chapters(d).catch(() => []);
-  /* measure the pages with the handwriting font, without waiting long for it */
-  await Promise.race([Promise.all([document.fonts.load('16px Kalam'), document.fonts.load('700 19px Kalam')]).catch(none), new Promise(r => setTimeout(r, 1500))]);
+  /* measure the pages with their real fonts, without waiting long for them */
+  await Promise.race([Promise.all(['15px Literata', '600 22px Literata', 'italic 14px Literata', '500 12px Inter'].map(f => document.fonts.load(f))).catch(none), new Promise(r => setTimeout(r, 1500))]);
   if (run !== nbRun || d !== doc) return;
   data = { words, lights, notes, list, title, key };
   layout_(); openAt(0); $('nbSave').disabled = false;
 }
 /* a single file that opens in any browser; printing it gives one notebook page per sheet */
 function downloadNotebook() {
-  const pages = sheets.map(p => { const c = p.cloneNode(true); c.querySelectorAll('button').forEach(b_ => b_.dataset.go ? b_.replaceWith(b_.textContent) : b_.remove()); return c.outerHTML; }).join('');
+  const pages = sheets.map(p => { const c = p.cloneNode(true); c.querySelectorAll('button').forEach(b_ => {
+    if (b_.dataset.jump) { const line = el('div', '', 'toc'); line.append(...b_.childNodes); b_.replaceWith(line); }
+    else if (b_.dataset.go) b_.replaceWith(b_.textContent); else b_.remove();
+  }); return c.outerHTML; }).join('');
   const name = el('title', 'My notebook · ' + cur.title);
-  const file = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${name.outerHTML}<link rel="stylesheet" href="${FONT.replace('&', '&amp;')}"><style>body{margin:0;background:#2a241e;display:flex;flex-direction:column;align-items:center;gap:20px;padding:20px 0}.np{flex:none;zoom:min(1,calc(100vw/480px))}${PAGE_CSS}
+  const file = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${name.outerHTML}<link rel="stylesheet" href="${FONT.replaceAll('&', '&amp;')}"><style>body{margin:0;background:#2a241e;display:flex;flex-direction:column;align-items:center;gap:20px;padding:20px 0}.np{flex:none;zoom:min(1,calc(100vw/480px))}${PAGE_CSS}
 @page{size:${PW}px ${PH}px;margin:0}@media print{body{display:block;padding:0;background:none}.np{zoom:1;break-after:page;box-shadow:none}}</style></head><body>${pages}</body></html>`;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([file], { type: 'text/html' }));
