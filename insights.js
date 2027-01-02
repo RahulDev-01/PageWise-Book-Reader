@@ -28,6 +28,19 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 #aiChat:empty{display:none}
 #nbBtn{position:absolute;right:10px;top:142px;z-index:12;background:rgba(20,18,15,.82);display:grid;place-items:center;opacity:.55}
 #nbBtn:hover,#nbBtn:focus-visible{opacity:1}
+#aiBtn.ready{opacity:1}
+#aiBtn.ready::after{content:'';position:absolute;top:3px;right:3px;width:9px;height:9px;border-radius:50%;background:#ff7a59}
+#keyBtn{position:absolute;right:10px;top:186px;z-index:12;background:rgba(20,18,15,.82);opacity:.55;font:600 15px system-ui,sans-serif}
+#keyBtn:hover,#keyBtn:focus-visible{opacity:1}
+#app.zen #keyBtn{display:none!important}
+#keys{position:fixed;inset:0;z-index:70;display:grid;place-items:center;background:#000a;padding:16px}
+#keys[hidden]{display:none}
+#keys .box{width:min(640px,100%);max-height:100%;overflow:auto;background:var(--side);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:14px 20px 20px}
+#keys h2{display:flex;justify-content:space-between;align-items:center;margin:0 0 8px;font:600 18px Fraunces,Georgia,serif;color:var(--accent)}
+#keys dl{display:grid;grid-template-columns:repeat(2,auto 1fr);gap:6px 12px;margin:0;font-size:13px;align-items:center}
+#keys dt{justify-self:start;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:1px 7px;font-family:ui-monospace,monospace;white-space:nowrap}
+#keys dd{margin:0}
+@media(max-width:600px){#keys dl{grid-template-columns:auto 1fr}}
 #nbBtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 #app.zen #nbBtn{display:none!important}
 #nb{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;background:#1a1917;color:var(--text)}
@@ -84,8 +97,8 @@ document.body.insertAdjacentHTML('beforeend', `<aside id="ai" aria-label="Chapte
 <div class="foot">
 <button type="button" id="aiMore" aria-expanded="false">⚙ Settings</button>
 <div id="aiSettings">
-<label><input type="checkbox" id="aiAuto"> Show automatically when I finish a chapter</label>
-<span>Your key stays in this browser. The chapter's text is sent to Google to create the notes.</span>
+<label><input type="checkbox" id="aiAuto"> Open this panel by itself when I finish a chapter</label>
+<span>The book's text is sent to Google to answer you and to create notes.</span>
 </div></div></aside>`);
 /* the sidebar styles apply to every <aside>, so reset the ones this panel must not inherit */
 $('ai').style.margin = '0';
@@ -533,7 +546,7 @@ async function show(ch, again, browsing) {
   const saved = !again && await loadNote(key, ch.start);
   if (shown !== id) return;
   if (saved) return paint(ch, saved);
-  if (browsing && !pending.has(id)) return body(el('p', 'No notes for this chapter yet (pages ' + ch.start + ' to ' + ch.end + '). They appear when you finish it.'), button('Get notes now', () => show(ch)));
+  if (browsing && !pending.has(id)) return body(el('p', 'No notes for this chapter yet (pages ' + ch.start + ' to ' + ch.end + '). Open ✨ after finishing it, or get them now.'), button('Get notes now', () => show(ch)));
   body(el('p', 'Reading pages ' + ch.start + ' to ' + ch.end + '…'), el('p', AI_NAME + ' is writing your notes. This can take a little while, so keep reading.'));
   if (pending.has(id)) return;
   settings(false);
@@ -551,7 +564,7 @@ async function show(ch, again, browsing) {
 let lastAsked = null;
 const chapterAt = (list, at) => list.find(c => at >= c.start && at <= c.end)
   || { title: 'Pages up to ' + at, start: Math.max(1, at - 9), end: at };   /* no chapters found here */
-let seenPage = 0, finishedAt = 0;
+let seenPage = 0, finishedAt = 0, finished = null;
 async function follow() {
   const d = doc, at = view(page).filter(Boolean)[0], here = page;
   const ch = chapterAt(await chapters(d), at);
@@ -565,8 +578,9 @@ async function showCurrent() {
   $('ai').hidden = false; $('aiTitle').textContent = 'Chapter insights'; openChat(); body(el('p', 'Finding the chapter…'));
   const list = await chapters(d);
   if (d !== doc) return;
-  const ch = chapterAt(list, at);
-  seenPage = page; finishedAt = 0;
+  /* just after finishing a chapter, open that chapter's notes */
+  const ch = finishedAt === page && finished ? finished : chapterAt(list, at);
+  seenPage = page; finishedAt = 0; $('aiBtn').classList.remove('ready');
   lastAsked = ch; show(ch);
 }
 function close() {
@@ -728,7 +742,7 @@ function layout_() {
       el('p', 'Important insights', 'label'), ...(note.insights || []).map(t => el('p', '• ' + t, 'item')),
       el('p', 'Write in your notebook', 'label'), ...(note.notebook || []).map(t => el('p', '• ' + t, 'item')),
       ...(note.action ? [el('p', 'Try this: ' + note.action, 'try')] : []), foot(start)];
-  }), 'No chapter notes yet. They appear after you finish a chapter.');
+  }), 'No chapter notes yet. Open ✨ after finishing a chapter.');
   for (const s_ of Object.values(sections)) {
     const b_ = el('button', '', 'toc'); b_.type = 'button'; b_.dataset.jump = s_.sheet;
     b_.append(el('span', s_.name), el('span', String(s_.sheet))); contents.append(b_);
@@ -875,6 +889,11 @@ addEventListener('keydown', e => {
   if (nb.hidden) return;
   e.stopPropagation();
   if (e.key === 'Escape') return closeNotebook();
+  if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+    if ((e.key === 'd' || e.key === 'D') && !$('nbSave').disabled) return downloadNotebook();
+    const section = Object.values(sections)[+e.key - 1];
+    if (section && !$('nbSave').disabled) return openAt(spreadOf(section.sheet));
+  }
   const dir = e.key === 'ArrowRight' || e.key === 'PageDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'PageUp' ? -1 : 0;
   if (dir) { e.preventDefault(); flipPage(dir); }
 }, true);
@@ -887,12 +906,15 @@ const turnDone = settle;
 settle = async function (f, commit) {
   const d = doc, before = view(f.from).filter(Boolean), after = view(f.to).filter(Boolean);
   await turnDone(f, commit);
-  if (!commit || f.to <= f.from || read(AUTO) === 'off' || app.classList.contains('zen')) return;
+  if (!commit || f.to <= f.from || app.classList.contains('zen')) return;
   const list = await chapters(d);
   const done = list.find(c => before.includes(c.end) && !after.includes(c.end));
   if (!done || d !== doc) return;
   if (await loadNote(markKey, done.start)) return;   /* already noted: open it from the button */
-  lastAsked = done; finishedAt = page; show(done);
+  finishedAt = page; finished = done;
+  if (read(AUTO) === 'on' || !$('ai').hidden) { lastAsked = done; show(done); return; }
+  /* only a small hint, so the book stays as it is */
+  $('aiBtn').classList.add('ready'); say('Chapter finished. Press I for its notes.', 3000);
 };
 /* the first pages are drawn before the rest of the book is read */
 const readSoon = d => setTimeout(() => { if (doc === d) { chapters(d); bookText(d).catch(() => {}); } }, 1500);
@@ -903,7 +925,7 @@ sync = function () {
   refresh();
   $('aiBtn').hidden = !doc; nbBtn.hidden = !doc;
   if (card && (doc !== known || page !== cardPage || app.classList.contains('zen'))) closeMeaning();
-  if (doc === known && page !== seenPage) { seenPage = page; if (finishedAt !== page) finishedAt = 0; if (!$('ai').hidden) follow(); }
+  if (doc === known && page !== seenPage) { seenPage = page; if (finishedAt !== page) { finishedAt = 0; $('aiBtn').classList.remove('ready'); } if (!$('ai').hidden) follow(); }
   if (doc !== known) { known = doc; seenPage = finishedAt = 0; close(); closeMeaning(); closeNotebook(); if (doc) readSoon(doc); }
 };
 
@@ -921,13 +943,110 @@ settings(false);
 
 $('aiBtn').onclick = () => $('ai').hidden ? showCurrent() : close();
 $('aiClose').onclick = close;
-$('aiAuto').checked = read(AUTO) !== 'off';
-$('aiAuto').onchange = e => write(AUTO, e.target.checked ? '' : 'off');
+$('aiAuto').checked = read(AUTO) === 'on';
+$('aiAuto').onchange = e => write(AUTO, e.target.checked ? 'on' : 'off');
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return;
   if ((e.key === 'm' || e.key === 'M') && doc && !app.classList.contains('zen')) setTool(tool === 'meaning' ? null : 'meaning');
   if (e.key === 'i' || e.key === 'I') { $('ai').hidden ? showCurrent() : close(); }
   if (e.key === 'Escape') close();
 });
+/* ---------- keyboard shortcuts: one key for each thing, shown when you hover over it ---------- */
+const SHADES = Object.keys(COLORS);          /* keys 1 to 5 */
+const HINTS = [
+  ['#prev', 'Previous page', '←'], ['#next', 'Next page', '→'],
+  ['#menu, #corner', 'Library', 'L'], ['#add, #add2', 'Add a PDF', 'A'],
+  ['#theme', 'Paper colour', 'T'], ['#banner', 'Page banner', 'S'], ['#full', 'Full screen', 'F'],
+  ['#zen', () => app.classList.contains('zen') ? 'Show controls' : 'Hide all controls', 'H'],
+  ['#bm', 'Bookmark this page', 'B'], ['#aiBtn', 'Chapter notes and AskBook AI', 'I'], ['#nbBtn', 'My notebook', 'N'], ['#keyBtn', 'Keyboard shortcuts', '?'],
+  ['#tools .fold', 'Highlighter tools', '1–5, E, M'], ['#tools [data-t=""]', 'Read and turn pages', 'Esc'],
+  ...SHADES.map((c, i) => [`#tools [data-t="${c}"]`, c[0].toUpperCase() + c.slice(1) + ' highlighter', String(i + 1)]),
+  ['#tools [data-t=meaning]', 'Meaning pen', 'M'], ['#tools [data-t=erase]', 'Eraser', 'E'], ['#tools [aria-label^=Undo]', 'Undo highlight', 'U or Ctrl+Z'],
+  ['#slider', 'Move through pages', '← →'], ['#num', 'Go to page', 'G'],
+  ['.bk', 'Open book', '[ ] switches books'], ['.del', 'Remove book', ''], ['.marks button', 'Go to bookmark', 'J'],
+  ['#aiClose', 'Close panel', 'Esc'], ['#aiMore', 'Settings', ''], ['#aiQ', 'Ask about the book', '/'], ['#aiSend', 'Send', 'Enter'],
+  ['#nbClose', 'Close notebook', 'Esc'], ['#nbSave', 'Download notebook', 'D'], ['#nbPrev', 'Previous page', '←'], ['#nbNext', 'Next page', '→'],
+  ['#mean .mh button', 'Close meaning', 'Esc'],
+];
+/* the label is set at the moment of hovering, so buttons that are redrawn keep their hint */
+function hint(e) {
+  for (const [selector, label, key] of HINTS) {
+    const t = e.target.closest && e.target.closest(selector);
+    if (t) { t.title = (typeof label === 'function' ? label() : label) + (key ? ' (' + key + ')' : ''); return; }
+  }
+  const toc = e.target.closest && e.target.closest('#nbBook button.toc');
+  if (toc) toc.title = 'Jump to section (' + ([...toc.parentNode.querySelectorAll('.toc')].indexOf(toc) + 1) + ')';
+}
+addEventListener('pointerover', hint); addEventListener('focusin', hint);
+
+const keys = document.createElement('section');
+keys.id = 'keys'; keys.hidden = true; keys.setAttribute('role', 'dialog'); keys.setAttribute('aria-label', 'Keyboard shortcuts');
+keys.innerHTML = '<div class="box"><h2>Keyboard shortcuts <button class="ic" type="button" aria-label="Close shortcuts" title="Close (Esc)">✕</button></h2><dl></dl></div>';
+for (const [key, what] of [['← →', 'Turn pages'], ['Home / End', 'First or last page'], ['G', 'Go to a page'], ['L', 'Library'], ['A', 'Add a PDF'], ['[ ]', 'Previous or next book'],
+  ['B', 'Bookmark page'], ['J', 'Jump to next bookmark'], ...SHADES.map((c, i) => [String(i + 1), c[0].toUpperCase() + c.slice(1) + ' marker']),
+  ['E', 'Eraser'], ['U', 'Undo highlight'], ['M', 'Meaning pen'], ['Esc', 'Put the pen down, close'], ['I', 'Chapter notes'], ['/', 'Ask AskBook AI'], ['C', 'Copy chapter notes'],
+  ['N', 'My notebook'], ['D', 'Download (in notebook)'], ['T', 'Paper colour'], ['S', 'Page banner'], ['F', 'Full screen'], ['H', 'Hide all controls'], ['?', 'This list']])
+  keys.querySelector('dl').append(el('dt', key), el('dd', what));
+document.body.append(keys);
+const keyBtn = el('button', '?', 'ic');
+keyBtn.id = 'keyBtn'; keyBtn.type = 'button'; keyBtn.setAttribute('aria-label', 'Keyboard shortcuts');
+stage.append(keyBtn);
+const showKeys = open => { keys.hidden = !open; (open ? keys.querySelector('button') : keyBtn).focus(); if (!open) keyBtn.blur(); };
+keyBtn.onclick = () => showKeys(true);
+keys.onclick = e => { if (e.target === keys || e.target.closest('button')) showKeys(false); };
+/* while the list is open, keys do nothing behind it */
+addEventListener('keydown', e => {
+  if (keys.hidden || e.key === 'Tab' || e.key === 'Enter') return;
+  e.stopPropagation();
+  if (e.key === 'Escape' || e.key === '?') { e.preventDefault(); showKeys(false); }
+}, true);
+
+/* after typing a page number, hand the keys back to the book */
+$('num').addEventListener('keydown', e => { if (e.key === 'Enter') setTimeout(() => e.target.blur()); });
+$('num').addEventListener('blur', () => peek(false, false));
+const press = node => { if (node && !node.hidden) node.click(); };
+function switchBook(step) {
+  if (books.length < 2) return;
+  const i = books.indexOf(cur);
+  openBook(books[(i + step + books.length) % books.length]);
+}
+function nextBookmark() {
+  const list = [...((cur && cur.bookmarks) || [])].sort((a, b) => a - b), shown_ = view(page).filter(Boolean);
+  if (!list.length) return say('No bookmarks yet. Press B to add one.', 2500);
+  goTo(list.find(n => n > Math.max(...shown_)) || list[0]);
+}
+addEventListener('keydown', e => {
+  const signIn = $('auth');
+  if (e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey || e.repeat || (signIn && !signIn.hidden)) return;
+  const k = e.key.toLowerCase(), hidden = app.classList.contains('zen');
+  if (k === '?') return showKeys(true);
+  if (k === 'l') return press($('menu'));
+  if (k === 'a') return press($('add'));
+  if (k === 't') return press($('theme'));
+  if (!doc) return;
+  if (k === 's') press($('banner'));
+  else if (k === '[') switchBook(-1);
+  else if (k === ']') switchBook(1);
+  else if (k === 'j') nextBookmark();
+  else if (k === 'g') {
+    e.preventDefault();
+    const bar = $('num').closest('footer');
+    bar.style.transition = 'none'; peek(true, true);     /* show the bar at once, so the box can take the typing */
+    $('num').focus(); $('num').select(); bar.style.transition = '';
+  }
+  else if (k === '/') {
+    e.preventDefault();
+    if (hidden) return;
+    (async () => { if ($('ai').hidden) await showCurrent(); $('aiQ').focus(); })();
+  }
+  else if (k === 'c') { const copy = [...document.querySelectorAll('#aiNotes button')].find(b => b.textContent.startsWith('Cop')); if (!$('ai').hidden) press(copy); }
+  else if (!hidden && k >= '1' && k <= String(SHADES.length)) {
+    const shade = SHADES[k - 1];
+    setTool(tool === shade ? null : shade);
+    say(tool ? shade[0].toUpperCase() + shade.slice(1) + ' marker on' : 'Marker off', 1500);
+  }
+  else if (!hidden && k === 'u') press($('tools').querySelector('[aria-label^=Undo]'));
+});
+
 sync();
 })();
