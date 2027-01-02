@@ -1130,12 +1130,34 @@ sync = function () {
 /* hiding all controls also hides this sidebar */
 new MutationObserver(() => { if (toc.hidden !== (!doc || !tocWanted || app.classList.contains('zen'))) paintToc(); }).observe(app, { attributes: true, attributeFilter: ['class'] });
 
+/* ---------- full screen button, always in the bottom right corner ---------- */
+const fsStyle = document.createElement('style');
+fsStyle.textContent = `
+#fsBtn{position:absolute;right:10px;bottom:20px;z-index:14;display:grid;place-items:center;background:rgba(20,18,15,.82);opacity:.75}
+#fsBtn:hover,#fsBtn:focus-visible{opacity:1}
+#fsBtn[hidden],#app.zen #fsBtn{display:none}
+#fsBtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}`;
+document.head.append(fsStyle);
+const fsBtn = el('button', '', 'ic');
+fsBtn.id = 'fsBtn'; fsBtn.type = 'button';
+stage.append(fsBtn);
+function paintFull() {
+  const on = !!document.fullscreenElement;
+  fsBtn.setAttribute('aria-label', on ? 'Exit full screen' : 'Full screen');
+  fsBtn.innerHTML = `<svg viewBox="0 0 24 24"><path d="${on ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'}"/></svg>`;
+}
+paintFull();
+addEventListener('fullscreenchange', paintFull);
+fsBtn.onclick = () => { fullscreen(); fsBtn.blur(); };
+/* some phones, such as iPhones, do not let a website go full screen */
+fsBtn.hidden = !document.fullscreenEnabled;
+
 /* ---------- keyboard shortcuts: one key for each thing, shown when you hover over it ---------- */
 const SHADES = Object.keys(COLORS);          /* keys 1 to 5 */
 const HINTS = [
   ['#prev', 'Previous page', '←'], ['#next', 'Next page', '→'],
   ['#menu, #corner', 'Library', 'L'], ['#add, #add2', 'Add a PDF', 'A'],
-  ['#theme', 'Paper colour', 'T'], ['#banner', 'Page banner', 'S'], ['#full', 'Full screen', 'F'],
+  ['#theme', 'Paper colour', 'T'], ['#fsBtn', () => document.fullscreenElement ? 'Exit full screen' : 'Full screen', 'F'], ['#banner', 'Page banner', 'S'], ['#full', 'Full screen', 'F'],
   ['#zen', () => app.classList.contains('zen') ? 'Show controls' : 'Hide all controls', 'H'],
   ['#bm', 'Bookmark this page', 'B'], ['#aiBtn', 'Chapter notes and AskBook AI', 'I'], ['#nbBtn', 'My notebook', 'N'], ['#keyBtn', 'Keyboard shortcuts', '?'],
   ['#tools .fold', 'Highlighter tools', '1–5, E, M'], ['#tools [data-t=""]', 'Read and turn pages', 'Esc'],
