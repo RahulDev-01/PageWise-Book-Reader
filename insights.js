@@ -142,7 +142,9 @@ async function fromHeadings(d) {
     const num = lines[at].match(re)[1].toLowerCase();
     if (seen.has(num)) continue;
     seen.add(num);
-    list.push({ title: lines[at].slice(0, 90), start: n });
+    const bare = lines[at].replace(re, '').replace(/[\s.:\-]+/g, '') === '';
+    const name = bare && lines[at + 1] && lines[at + 1].length < 70 ? ': ' + lines[at + 1] : '';
+    list.push({ title: (lines[at] + name).slice(0, 90), start: n });
   }
   return list;
 }
@@ -951,6 +953,183 @@ addEventListener('keydown', e => {
   if (e.key === 'i' || e.key === 'I') { $('ai').hidden ? showCurrent() : close(); }
   if (e.key === 'Escape') close();
 });
+/* ---------- chapters sidebar: every chapter by name, click to go there ---------- */
+const TOC = 'pagewise.toc';
+const tocStyle = document.createElement('style');
+tocStyle.textContent = `
+#toc{position:fixed;top:0;bottom:0;left:0;width:264px;z-index:35;display:flex;flex-direction:column;background:var(--side);border-right:1px solid var(--line);color:var(--text)}
+#toc[hidden],#tocBtn[hidden]{display:none}
+#toc .th{display:flex;align-items:center;gap:8px;padding:10px 10px 8px 16px;border-bottom:1px solid var(--line)}
+#toc h2{flex:1;margin:0;font:600 16px Fraunces,Georgia,serif;color:var(--accent)}
+#toc h2 small{margin-left:6px;color:var(--muted);font:12px system-ui,sans-serif}
+#tocList{flex:1;overflow:auto;margin:0;padding:6px;list-style:none}
+#tocList button{display:flex;gap:10px;align-items:baseline;width:100%;text-align:left;padding:8px 10px;border-radius:7px;font-size:13px;line-height:1.4;border-left:3px solid transparent}
+#tocList button:hover{background:var(--desk2)}
+#tocList button span{flex:1;min-width:0;overflow-wrap:anywhere}
+#tocList button small{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+#tocList .sub button{padding-left:24px;font-size:12px;color:var(--muted)}
+#tocList button[aria-current]{background:var(--desk2);border-left-color:var(--accent);color:var(--accent)}
+#tocList p{padding:4px 10px;color:var(--muted);font-size:13px;line-height:1.5}
+#tocBtn{position:absolute;left:10px;top:54px;z-index:14;display:grid;place-items:center;background:rgba(20,18,15,.82);opacity:.6}
+#tocBtn:hover,#tocBtn:focus-visible{opacity:1}
+#tocBtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
+#stage #tools{top:98px}
+@media(min-width:1000px){body.toc-open #app{padding-left:264px}}
+#app.zen #tocBtn{display:none!important}
+body.zen-on #toc{display:none}
+
+footer{gap:14px;justify-content:center}
+.reading footer{border-top:1px solid var(--line);box-shadow:0 -10px 30px #0007}
+#track{position:relative;flex:1;max-width:760px;height:32px;--p:0}
+#track .rail,#track .fill,#track .ticks{position:absolute;left:8px;right:8px;top:13px;height:6px;border-radius:6px;pointer-events:none}
+#track .rail{background:#ffffff1f}
+#track .fill{right:auto;width:calc((100% - 16px)*var(--p));background:linear-gradient(90deg,#a9742f,var(--accent))}
+#track .ticks i{position:absolute;top:0;width:2px;height:6px;background:var(--side);opacity:.9}
+footer #track input[type=range]{position:absolute;inset:0;width:100%;height:32px;margin:0;-webkit-appearance:none;appearance:none;background:none;cursor:pointer}
+#track input::-webkit-slider-runnable-track{height:32px;background:none}
+#track input::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;margin-top:8px;border-radius:50%;background:#fff;border:4px solid var(--accent);box-sizing:border-box;box-shadow:0 2px 8px #0009;transition:transform .15s}
+#track input:hover::-webkit-slider-thumb,#track input:active::-webkit-slider-thumb{transform:scale(1.35)}
+#track input::-moz-range-track{background:none}
+#track input::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#fff;border:4px solid var(--accent);box-sizing:border-box}
+#track input:disabled{cursor:default}
+#bubble{position:absolute;bottom:34px;transform:translateX(-50%);max-width:280px;padding:5px 10px;border-radius:7px;background:#000e;color:#fff;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;opacity:0;transition:opacity .15s}
+#bubble.on{opacity:1}
+footer #num{width:64px;text-align:center;border-radius:8px}
+#pct{min-width:38px;color:var(--muted);font-size:12px;text-align:right}
+@media(max-width:600px){#pct{display:none}}`;
+document.head.append(tocStyle);
+
+const toc = document.createElement('nav');
+toc.id = 'toc'; toc.hidden = true; toc.setAttribute('aria-label', 'Chapters');
+toc.innerHTML = '<div class="th"><h2>Chapters<small id="tocCount"></small></h2><button class="ic" id="tocClose" type="button" aria-label="Close chapters">✕</button></div><ul id="tocList"></ul>';
+document.body.append(toc);
+const tocBtn = el('button', '', 'ic');
+tocBtn.id = 'tocBtn'; tocBtn.type = 'button'; tocBtn.hidden = true; tocBtn.setAttribute('aria-label', 'Show chapters');
+tocBtn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>';
+stage.append(tocBtn);
+
+let entries = [], tocDoc = null, tocWanted = (read(TOC) || (innerWidth >= 1000 ? 'open' : 'closed')) === 'open';
+/* the PDF's own contents if it has them, then "Chapter N" headings, then large headings */
+async function contentsOf(d) {
+  const outline = await d.getOutline().catch(() => null), out = [];
+  const walk = async (items, level) => {
+    for (const o of items || []) {
+      try {
+        const dest = typeof o.dest === 'string' ? await d.getDestination(o.dest) : o.dest;
+        const start = (typeof dest[0] === 'object' ? await d.getPageIndex(dest[0]) : dest[0]) + 1;
+        if (o.title.trim()) out.push({ title: o.title.trim(), start, level });
+      } catch {}
+      if (level < 1) await walk(o.items, level + 1);
+    }
+  };
+  await walk(outline, 0);
+  if (out.length > 1) return out;
+  const named = await chapters(d);
+  if (named.length > 1) return named.map(c => ({ title: c.title, start: c.start, level: 0 }));
+  return bigHeadings(d);
+}
+async function bigHeadings(d) {
+  const sizeOf = it => Math.hypot(it.transform[2], it.transform[3]), heads = [], count = new Map();
+  for (let n = 1; n <= d.numPages; n++) {
+    if (d !== doc) return [];
+    const pg = await d.getPage(n), items = (await pg.getTextContent()).items.filter(i => i.str.trim());
+    let biggest = 0;
+    for (const it of items) { const z = Math.round(sizeOf(it)); count.set(z, (count.get(z) || 0) + it.str.length); biggest = Math.max(biggest, z); }
+    const title = items.filter(i => Math.round(sizeOf(i)) >= biggest - 1).map(i => i.str).join(' ').replace(/\s+/g, ' ').trim();
+    const first = items.findIndex(i => Math.round(sizeOf(i)) === biggest);
+    if (title.length > 2 && title.length < 90 && /\p{L}{3}/u.test(title) && first >= 0 && first < 8) heads.push({ title, start: n, size: biggest, level: 0 });
+  }
+  const body = [...count].sort((a, b) => b[1] - a[1])[0];
+  const list = body ? heads.filter((h, i) => h.size >= body[0] * 1.3 && (!i || h.title !== heads[i - 1].title)) : [];
+  return list.length > d.numPages * .6 && list.length > 12 ? [] : list;
+}
+const tocNote = text => { const li = document.createElement('li'); li.append(el('p', text)); $('tocList').replaceChildren(li); };
+async function loadContents(d) {
+  entries = []; $('tocCount').textContent = ''; ticks();
+  tocNote('Reading the chapters…');
+  const list = await contentsOf(d).catch(() => []);
+  if (d !== doc) return;
+  entries = list; $('tocCount').textContent = list.length || '';
+  if (!list.length) return tocNote('No chapters were found in this PDF. Scanned books have no readable text.');
+  $('tocList').replaceChildren(...list.map(c => {
+    const li = el('li', '', c.level ? 'sub' : ''), b = el('button');
+    b.type = 'button'; b.append(el('span', c.title), el('small', String(c.start)));
+    b.onclick = () => { goTo(c.start); b.blur(); if (innerWidth < 1000) setToc(false, true); };
+    li.append(b); return li;
+  }));
+  ticks(); markContents();
+}
+/* highlight the chapter being read */
+function markContents() {
+  if (!doc) return;
+  const last = Math.max(...view(page).filter(Boolean));
+  let now = -1;
+  entries.forEach((c, i) => { if (c.start <= last && (now < 0 || c.start >= entries[now].start)) now = i; });
+  $('tocList').querySelectorAll('button').forEach((b, i) => {
+    if (i !== now) return b.removeAttribute('aria-current');
+    if (b.getAttribute('aria-current')) return;
+    b.setAttribute('aria-current', 'true');
+    if (!toc.hidden) b.scrollIntoView({ block: 'nearest' });
+  });
+}
+function paintToc() {
+  const hidden = app.classList.contains('zen');
+  toc.hidden = !doc || !tocWanted || hidden;
+  tocBtn.hidden = !doc || tocWanted;
+  document.body.classList.toggle('toc-open', !toc.hidden);
+}
+function setToc(open, quiet) {
+  tocWanted = open; if (!quiet) write(TOC, open ? 'open' : 'closed');
+  paintToc(); markContents();
+}
+$('tocClose').onclick = () => setToc(false);
+tocBtn.onclick = () => { setToc(true); tocBtn.blur(); };
+
+/* ---------- the page slider ---------- */
+const slider = $('slider'), track = el('div'), bubble_ = el('div'), pct = el('span');
+track.id = 'track'; bubble_.id = 'bubble'; pct.id = 'pct';
+slider.before(track);
+track.append(el('div', '', 'rail'), el('div', '', 'fill'), el('div', '', 'ticks'), slider, bubble_);
+$('of').after(pct);
+const share = n => doc && doc.numPages > 1 ? (n - 1) / (doc.numPages - 1) : 0;
+function paintSlider() {
+  const p = share(+slider.value);
+  track.style.setProperty('--p', p);
+  pct.textContent = doc ? Math.round(p * 100) + '%' : '';
+}
+/* one small mark where each chapter begins */
+function ticks() {
+  const starts = entries.filter(c => !c.level).map(c => c.start);
+  track.querySelector('.ticks').replaceChildren(...(starts.length > 80 ? [] : starts.map(n => { const i = el('i'); i.style.left = share(n) * 100 + '%'; return i; })));
+}
+function showBubble(n) {
+  const c = [...entries].reverse().find(x => x.start <= n);
+  bubble_.textContent = 'Page ' + n + (c ? ' · ' + c.title : '');
+  bubble_.classList.add('on');
+  const w = track.clientWidth, half = bubble_.offsetWidth / 2;
+  bubble_.style.left = Math.max(half, Math.min(w - half, 8 + share(n) * (w - 16))) + 'px';
+}
+slider.addEventListener('input', () => { paintSlider(); showBubble(+slider.value); });
+slider.addEventListener('pointermove', e => {
+  if (!doc || e.buttons) return;
+  const r = slider.getBoundingClientRect(), p = Math.max(0, Math.min(1, (e.clientX - r.left - 8) / (r.width - 16)));
+  showBubble(Math.round(p * (doc.numPages - 1)) + 1);
+});
+for (const type of ['pointerleave', 'pointerup', 'blur', 'change']) slider.addEventListener(type, () => bubble_.classList.remove('on'));
+
+const syncReader = sync;
+sync = function () {
+  syncReader();
+  paintSlider();
+  if (doc !== tocDoc) {
+    tocDoc = doc; entries = []; $('tocList').replaceChildren(); ticks();
+    if (doc) { const d = doc; setTimeout(() => { if (d === doc) loadContents(d); }, 600); }
+  }
+  paintToc(); markContents();
+};
+/* hiding all controls also hides this sidebar */
+new MutationObserver(() => { if (toc.hidden !== (!doc || !tocWanted || app.classList.contains('zen'))) paintToc(); }).observe(app, { attributes: true, attributeFilter: ['class'] });
+
 /* ---------- keyboard shortcuts: one key for each thing, shown when you hover over it ---------- */
 const SHADES = Object.keys(COLORS);          /* keys 1 to 5 */
 const HINTS = [
@@ -963,6 +1142,7 @@ const HINTS = [
   ...SHADES.map((c, i) => [`#tools [data-t="${c}"]`, c[0].toUpperCase() + c.slice(1) + ' highlighter', String(i + 1)]),
   ['#tools [data-t=meaning]', 'Meaning pen', 'M'], ['#tools [data-t=erase]', 'Eraser', 'E'], ['#tools [aria-label^=Undo]', 'Undo highlight', 'U or Ctrl+Z'],
   ['#slider', 'Move through pages', '← →'], ['#num', 'Go to page', 'G'],
+  ['#tocBtn', 'Show chapters', 'O'], ['#tocClose', 'Close chapters', 'O'], ['#tocList button', 'Go to chapter', ''],
   ['.bk', 'Open book', '[ ] switches books'], ['.del', 'Remove book', ''], ['.marks button', 'Go to bookmark', 'J'],
   ['#aiClose', 'Close panel', 'Esc'], ['#aiMore', 'Settings', ''], ['#aiQ', 'Ask about the book', '/'], ['#aiSend', 'Send', 'Enter'],
   ['#nbClose', 'Close notebook', 'Esc'], ['#nbSave', 'Download notebook', 'D'], ['#nbPrev', 'Previous page', '←'], ['#nbNext', 'Next page', '→'],
@@ -982,7 +1162,7 @@ addEventListener('pointerover', hint); addEventListener('focusin', hint);
 const keys = document.createElement('section');
 keys.id = 'keys'; keys.hidden = true; keys.setAttribute('role', 'dialog'); keys.setAttribute('aria-label', 'Keyboard shortcuts');
 keys.innerHTML = '<div class="box"><h2>Keyboard shortcuts <button class="ic" type="button" aria-label="Close shortcuts" title="Close (Esc)">✕</button></h2><dl></dl></div>';
-for (const [key, what] of [['← →', 'Turn pages'], ['Home / End', 'First or last page'], ['G', 'Go to a page'], ['L', 'Library'], ['A', 'Add a PDF'], ['[ ]', 'Previous or next book'],
+for (const [key, what] of [['← →', 'Turn pages'], ['Home / End', 'First or last page'], ['G', 'Go to a page'], ['L', 'Library'], ['O', 'Chapters'], ['A', 'Add a PDF'], ['[ ]', 'Previous or next book'],
   ['B', 'Bookmark page'], ['J', 'Jump to next bookmark'], ...SHADES.map((c, i) => [String(i + 1), c[0].toUpperCase() + c.slice(1) + ' marker']),
   ['E', 'Eraser'], ['U', 'Undo highlight'], ['M', 'Meaning pen'], ['Esc', 'Put the pen down, close'], ['I', 'Chapter notes'], ['/', 'Ask AskBook AI'], ['C', 'Copy chapter notes'],
   ['N', 'My notebook'], ['D', 'Download (in notebook)'], ['T', 'Paper colour'], ['S', 'Page banner'], ['F', 'Full screen'], ['H', 'Hide all controls'], ['?', 'This list']])
@@ -1024,6 +1204,7 @@ addEventListener('keydown', e => {
   if (k === 'a') return press($('add'));
   if (k === 't') return press($('theme'));
   if (!doc) return;
+  if (k === 'o') return hidden ? undefined : setToc(!tocWanted);
   if (k === 's') press($('banner'));
   else if (k === '[') switchBook(-1);
   else if (k === ']') switchBook(1);
